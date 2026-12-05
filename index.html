@@ -540,7 +540,8 @@ function mkPlayer(name, rank){
   return { id:uid(), name, rank, originalRank: rank, active:true, lastPlayedAt:0, timesPlayedToday:0, baseGames:0, pinned:false, enqueuedAt:now(), cooldown:0 };
 }
 
-function mkCourts(n){ const a=[]; for(let i=1;i<=n;i++) a.push({id:uid(),label:`สนาม ${i}`,match:null}); return a; }
+const DEFAULT_COURT_START = 6;
+function mkCourts(n){ const a=[]; for(let i=0;i<n;i++) a.push({id:uid(),label:`สนาม ${DEFAULT_COURT_START+i}`,match:null}); return a; }
 
 // บันทึกลงเครื่อง — ถ้าบันทึกไม่ได้ (พื้นที่เต็ม / เบราว์เซอร์บล็อก) จะขึ้นแถบเตือนค้างไว้ ไม่ล่มเงียบ
 let saveFailed=false;
@@ -2655,7 +2656,7 @@ document.getElementById('btnApplyCourt').onclick=()=>{
   S.settings.MATCH_MINUTES=newMinutes;
 
   const cur=S.courts.length;
-  if(newCount>cur){ for(let i=cur;i<newCount;i++) S.courts.push({id:uid(),label:`สนาม ${i+1}`,match:null}); }
+  if(newCount>cur){ for(let i=cur;i<newCount;i++) S.courts.push({id:uid(),label:`สนาม ${DEFAULT_COURT_START+i}`,match:null}); }
   else if(newCount<cur){
     // สนามที่จะถูกปิดมีเกมอยู่ → ยืนยัน แล้วจบเกมลงประวัติก่อน (ไม่ทิ้งเกมเงียบๆ)
     const busy=S.courts.slice(newCount).filter(c=>c.match);
