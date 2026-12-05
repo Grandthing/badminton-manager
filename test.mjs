@@ -1238,3 +1238,29 @@ test('P1.2: differential test — pre-indexed searchMatch matches un-indexed ref
     }
   }
 });
+
+test('Defaults: courts 6/7/8, player ปัก, and permanent default forbidden pairs (แป๋ง-ภัทธ, แป้ง-เบล)', () => {
+  const h = createHarness();
+  const s = h.getState();
+  assert.deepEqual([...s.courts.map(c => c.label)], ['สนาม 6', 'สนาม 7', 'สนาม 8']);
+  assert.ok(s.players.some(p => p.name === 'ปัก' && p.originalRank === 'H'));
+  assert.ok(!s.players.some(p => p.name === 'เก้า'));
+
+  const idOf = name => s.players.find(p => p.name === name)?.id;
+  assert.equal(h.ctx.violatesForbiddenTogether(idOf('แป๋ง'), idOf('ภัทธ')), true);
+  assert.equal(h.ctx.violatesForbiddenTogether(idOf('แป้ง'), idOf('เบล')), true);
+
+  // Also re-applied when bulk importing with replace=true
+  h.eval(`
+    document.getElementById('bulkText').value = '1. แป๋ง\\n2. ภัทธ\\n3. แป้ง\\n4. เบล\\n5. เอ';
+    renderBulkPreview();
+    document.getElementById('bulkRank').value = 'M';
+    document.getElementById('bulkReplace').checked = true;
+    S.constraints = [];
+    document.getElementById('btnBulkConfirm').onclick();
+  `);
+  const s2 = h.getState();
+  const idOf2 = name => s2.players.find(p => p.name === name)?.id;
+  assert.equal(h.ctx.violatesForbiddenTogether(idOf2('แป๋ง'), idOf2('ภัทธ')), true);
+  assert.equal(h.ctx.violatesForbiddenTogether(idOf2('แป้ง'), idOf2('เบล')), true);
+});

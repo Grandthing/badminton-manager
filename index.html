@@ -527,6 +527,28 @@ function seedPlayers() {
   return arr;
 }
 
+// กฎห้ามเจอกันเริ่มต้น (ใส่ให้อัตโนมัติทุกครั้งที่มีรายชื่อคู่นี้อยู่ในระบบ)
+const DEFAULT_FORBIDDEN_PAIRS = [
+  ['แป๋ง', 'ภัทธ'],
+  ['แป้ง', 'เบล'],
+];
+function applyDefaultConstraints(players, constraints) {
+  const byName = new Map();
+  for (const p of players) {
+    const k = String(p.name || '').trim().toLowerCase();
+    if (k && !byName.has(k)) byName.set(k, p.id);
+  }
+  for (const [nA, nB] of DEFAULT_FORBIDDEN_PAIRS) {
+    const a = byName.get(nA.toLowerCase());
+    const b = byName.get(nB.toLowerCase());
+    if (!a || !b || a === b) continue;
+    const exists = constraints.some(r =>
+      (r.a === a && r.b === b) || (r.a === b && r.b === a)
+    );
+    if (!exists) constraints.push({ id: uid(), type: 'FORBIDDEN_TOGETHER', a, b });
+  }
+}
+
 // ผู้เล่นตัวอย่างสำหรับทดสอบ 20 คน (ปุ่ม "เติมผู้เล่น") — ตั้งชื่อตาม Rank
 function seedTestPlayers() {
   const arr = [];
@@ -660,7 +682,11 @@ function normalizeState(raw){
 function load(){
   const s=localStorage.getItem(STORE_KEY);
   if(!s) return null;
-  try{ return normalizeState(JSON.parse(s)); }
+  try{
+    const st = normalizeState(JSON.parse(s));
+    applyDefaultConstraints(st.players, st.constraints);
+    return st;
+  }
   catch(e){
     try{ localStorage.setItem(`${STORE_KEY}_corrupt_${Date.now()}`, s); }catch(_){}
     setTimeout(()=>toast('⚠️ ข้อมูลในเครื่องเสีย อ่านไม่ได้ — เก็บสำเนาไว้แล้ว และเริ่มข้อมูลใหม่ให้',6000),300);
@@ -673,6 +699,7 @@ let S = load() || (()=>{
   const s = structuredClone(DEFAULT);
   s.players = seedPlayers();
   s.courts = mkCourts(s.settings.COURTS);
+  applyDefaultConstraints(s.players, s.constraints);
   return s;
 })();
 pruneOrphans(); // ตัดกฎ/คิวจอง/แผนซ้อม ที่อ้างถึงผู้เล่นที่ถูกตัดทิ้งตอนซ่อมข้อมูล
@@ -2631,6 +2658,7 @@ document.getElementById('btnBulkConfirm').onclick=()=>{
     np.baseGames=minGames; np.timesPlayedToday=minGames;
     S.players.push(np); added++;
   }
+  applyDefaultConstraints(S.players, S.constraints);
   document.getElementById('dlgBulk').close();
   render(); save();
   toast(`${replace?'🔄 แทนที่รายชื่อแล้ว — ':''}➕ เพิ่มใหม่ ${added} คน${removedCount?` / 🗑️ ลบออก ${removedCount} คน`:''} (แรงก์เริ่มต้น ${rank})`, 4000);
@@ -2725,6 +2753,7 @@ document.getElementById('dlgSave').onclick=(ev)=>{
     newP.baseGames=minGames;
     newP.timesPlayedToday=minGames;
     S.players.push(newP);
+    applyDefaultConstraints(S.players, S.constraints);
   }
   document.getElementById('dlgPlayer').close(); render(); save();
 };
@@ -2993,6 +3022,7 @@ window.addEventListener('storage', (e) => {
     const fresh = structuredClone(DEFAULT);
     fresh.players = seedPlayers();
     fresh.courts = mkCourts(fresh.settings.COURTS);
+    applyDefaultConstraints(fresh.players, fresh.constraints);
     S = fresh;
     pruneOrphans();
     render();
