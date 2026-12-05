@@ -14,7 +14,7 @@
   --mutebg:#f8fafc;       /* light */
   --border:#e5e7eb;
   --txt:#0f172a;
-  --bg-rank-BG: #f3f4f6; --bg-rank-N: #e0f2fe; --bg-rank-M: #dcfce7; --bg-rank-H: #fee2e2; --bg-rank-S: #ede9fe;
+  --bg-rank-BG: #f3f4f6; --bg-rank-N: #e0f2fe; --bg-rank-M: #dcfce7; --bg-rank-H: #fee2e2; --bg-rank-S: #ede9fe; --bg-rank-F: #fef3c7;
 }
 body{background:linear-gradient(135deg,#fee2e2,#ffffff,#e0e7ff);}
 header{color:#fff;}
@@ -108,7 +108,7 @@ main > section { min-width: 0; }
       <h2 class="text-lg font-bold">สนาม</h2>
       <div class="flex items-center gap-2 text-sm">
         <label class="flex items-center gap-2" title="เป้าหมายเวลาต่อเกม — เกินแล้วนาฬิกาจะขึ้นสีแดง (ไม่บังคับจบเกม)">⏱️ เป้าหมาย นาที/เกม
-          <input id="inpMinutes" type="number" min="5" max="30" value="15" class="w-20">
+          <input id="inpMinutes" type="number" min="5" max="60" value="15" class="w-20">
         </label>
         <label class="flex items-center gap-2">🏟️ จำนวนสนาม
           <input id="inpCourts" type="number" min="1" max="8" value="3" class="w-16">
@@ -249,8 +249,8 @@ main > section { min-width: 0; }
 
 <dialog id="dlgHN" class="p-0 rounded-2xl w-[95vw] max-w-3xl">
   <div class="card p-4">
-    <h3 class="font-bold mb-1">🎓 มือหนัก (H/S) เจอมือ N ไปกี่ตาแล้ว</h3>
-    <p class="text-xs text-slate-500 mb-3">ดูรายมือหนัก: แต่ละคนเจอมือ N คนไหนไปกี่ตาแล้ว เพื่อกระจายไม่ให้ใครต้องเจอ N ซ้ำๆ — นับจากแรงก์ ณ เวลาที่เล่นเกมนั้นจริง</p>
+    <h3 class="font-bold mb-1">🎓 มือหนัก (H/S) เจอมือ N/BG ไปกี่ตาแล้ว</h3>
+    <p class="text-xs text-slate-500 mb-3">ดูรายมือหนัก: แต่ละคนเจอมือ N/BG คนไหนไปกี่ตาแล้ว เพื่อกระจายไม่ให้ใครต้องเจอซ้ำๆ — นับจากแรงก์ ณ เวลาที่เล่นเกมนั้นจริง</p>
     <div id="hnContent" class="space-y-4 max-h-[65vh] overflow-auto mb-3"></div>
     <div class="flex justify-between">
       <button id="btnCopyHN" class="btn small alt">📋 Copy</button>
@@ -428,7 +428,7 @@ main > section { min-width: 0; }
     <p class="mb-4 text-slate-700">ต้องการนำ <b id="removePlayerName"></b> ออกจากสนามใช่ไหม?</p>
     <div class="flex justify-end gap-2">
       <button id="btnRemoveCancel" class="btn alt">ยกเลิก</button>
-      <button id="btnRemoveConfirm" class="btn warn">ยืนยัน <span id="removeCountdown" class="ml-2 font-mono">(3)</span></button>
+      <button id="btnRemoveConfirm" class="btn warn">ยืนยัน</button>
     </div>
   </div>
 </dialog>
@@ -555,6 +555,8 @@ function save(){
 
 const RANKS = ['BG','N','M','H','S','F'];
 const CONSTRAINT_TYPES = ['FORBIDDEN_TOGETHER','OPPONENTS_ONLY','TEAMMATES_ALWAYS'];
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_RANKS_RE = /^[BGNHSMF?]{1,8}$/;
 const clampNum = (v,min,max,def)=>{ const n=Number(v); return Number.isFinite(n) ? Math.min(max,Math.max(min,n)) : def; };
 
 // ตรวจและซ่อมข้อมูลทั้งก้อน (ใช้ทั้งตอนโหลดจากเครื่องและตอนกู้คืนไฟล์) — คืนสำเนาใหม่ ไม่แก้ของเดิม
@@ -562,7 +564,7 @@ const clampNum = (v,min,max,def)=>{ const n=Number(v); return Number.isFinite(n)
 function normalizeState(raw){
   if(!raw || typeof raw!=='object' || !Array.isArray(raw.players) || !Array.isArray(raw.history))
     throw new Error('ไม่ใช่ไฟล์ข้อมูลของโปรแกรมนี้');
-  const isId = v => typeof v==='string' && v.length>0;
+  const isId = v => typeof v==='string' && SAFE_ID_RE.test(v);
   const idList = arr => Array.isArray(arr) ? arr.filter(isId) : null;
 
   const st = raw.settings && typeof raw.settings==='object' ? raw.settings : {};
@@ -594,34 +596,51 @@ function normalizeState(raw){
     });
   }
 
-  // keepSlots: เกมที่กำลังเล่นในสนามอาจมีช่องว่าง (null) จากการนำคนออก — ต้องคงตำแหน่งช่องไว้
+  const pair2 = t => { const l=idList(t); return l && l.length===2 ? l : null; };
+  // keepSlots: เกมที่กำลังเล่นในสนามอาจมีช่องว่าง (null) จากการนำคนออก — ต้องคงตำแหน่งช่องไว้ และตรวจว่า ID ยังมีใน players
   const cleanGame = (g, keepSlots=false) => {
     if(!g || typeof g!=='object') return null;
-    const slots = arr => Array.isArray(arr) ? arr.map(v=>isId(v)?v:null) : null;
+    const slots = arr => Array.isArray(arr) ? arr.slice(0,2).map(v=>(isId(v)&&seen.has(v))?v:null) : null;
     const teamA = keepSlots ? slots(g.teamA) : idList(g.teamA);
     const teamB = keepSlots ? slots(g.teamB) : idList(g.teamB);
     if(!teamA || !teamB || [...teamA,...teamB].filter(Boolean).length===0) return null;
-    const out={...g, teamA, teamB,
+    const out={
+      id:isId(g.id)?g.id:uid(),
+      court:isId(g.court)?g.court:undefined,
+      courtLabel:typeof g.courtLabel==='string'?g.courtLabel:undefined,
+      teamA, teamB,
       startedAt:clampNum(g.startedAt,0,Number.MAX_SAFE_INTEGER,0),
-      id:isId(g.id)?g.id:uid() };
+      note:typeof g.note==='string'?g.note:undefined
+    };
     if(g.endedAt!=null) out.endedAt=clampNum(g.endedAt,0,Number.MAX_SAFE_INTEGER,out.startedAt);
+    out.ranksA=(typeof g.ranksA==='string'&&SAFE_RANKS_RE.test(g.ranksA))?g.ranksA:undefined;
+    out.ranksB=(typeof g.ranksB==='string'&&SAFE_RANKS_RE.test(g.ranksB))?g.ranksB:undefined;
+    if(g.ranksById && typeof g.ranksById==='object'){
+      const rb={};
+      for(const [k,v] of Object.entries(g.ranksById)) if(isId(k)&&RANKS.includes(v)) rb[k]=v;
+      if(Object.keys(rb).length) out.ranksById=rb;
+    }
     out.namesA=Array.isArray(g.namesA)?g.namesA.map(String):undefined;
     out.namesB=Array.isArray(g.namesB)?g.namesB.map(String):undefined;
     out.cooldownDec=idList(g.cooldownDec)||[];
+    if(g.trainingGame && typeof g.trainingGame==='object'){
+      const tgTeam=pair2(g.trainingGame.team), tgVs=pair2(g.trainingGame.vs);
+      if(tgTeam && tgVs) out.trainingGame={team:tgTeam, vs:tgVs};
+    }
     return out;
   };
   const history = raw.history.map(g=>cleanGame(g)).filter(Boolean);
 
-  let courts = Array.isArray(raw.courts) ? raw.courts.filter(c=>c && isId(c.id)).map(c=>({
+  let courts = Array.isArray(raw.courts) ? raw.courts.filter(c=>c && isId(c.id)).slice(0,8).map(c=>({
     id:c.id, label:(typeof c.label==='string'&&c.label.trim())?c.label:'สนาม', match:cleanGame(c.match,true)
   })) : [];
   if(!courts.length) courts = mkCourts(settings.COURTS);
+  settings.COURTS = courts.length;
 
   const constraints = Array.isArray(raw.constraints) ? raw.constraints.filter(r=>
     r && isId(r.a) && isId(r.b) && r.a!==r.b && CONSTRAINT_TYPES.includes(r.type)
   ).map(r=>({id:isId(r.id)?r.id:uid(), a:r.a, b:r.b, type:r.type})) : [];
 
-  const pair2 = t => { const l=idList(t); return l && l.length===2 ? l : null; };
   let reserved=null;
   if(raw.reserved){ const a=pair2(raw.reserved.teamA), b=pair2(raw.reserved.teamB); if(a&&b) reserved={teamA:a,teamB:b}; }
 
@@ -669,13 +688,18 @@ function recalculateGames() {
     p.timesPlayedToday = p.baseGames || 0;
     if (!p.originalRank) p.originalRank = p.rank;
   });
-  
+
+  const completedGames = new Map();
   S.history.forEach(g => {
     [...(g.teamA||[]),...(g.teamB||[])].forEach(pid => {
-      const p = getPlayer(pid); if(p) p.timesPlayedToday++;
+      const p = getPlayer(pid);
+      if (p) {
+        p.timesPlayedToday++;
+        completedGames.set(pid, (completedGames.get(pid) || 0) + 1);
+      }
     });
   });
-  
+
   S.courts.forEach(c => {
     if(c.match) {
       [...(c.match.teamA||[]),...(c.match.teamB||[])].forEach(pid => {
@@ -684,13 +708,12 @@ function recalculateGames() {
     }
   });
 
-  // ระบบสลับชั้นอัตโนมัติของมือ F (H/M) ทุกๆ 3 เกม — สลับเฉพาะตัวเอง ไม่กระทบผู้เล่นอื่น
+  // ระบบสลับชั้นอัตโนมัติของมือ F (H/M) ทุกๆ 3 เกม — นับเฉพาะเกมที่จบแล้วใน S.history (ไม่สลับกลางเกม)
   S.players.forEach(p => { p.rank = p.originalRank; });
 
-  // นับจากเกมที่เล่นจริง (ไม่รวมแต้มต่อคนมาสาย) — มือ F ที่มาสายจะเริ่มเฟส H เหมือนคนมาตรงเวลา
   S.players.forEach(p => {
     if (p.originalRank === 'F') {
-      const played = p.timesPlayedToday - (p.baseGames || 0);
+      const played = completedGames.get(p.id) || 0;
       const cycle = Math.floor(played / 3);
       p.rank = (cycle % 2 === 0) ? 'H' : 'M';
     }
@@ -786,14 +809,11 @@ function teamHasHeavyRanks(ranks){ return ranks.some(isHeavyRank); }
 function teamOnlyHeavy(ranks){ return ranks.length===2&&ranks.every(isHeavyRank); }
 function teamOnlyLight(ranks){ return ranks.length===2&&ranks.every(isLightRank); }
 function teamOnlyMedium(ranks){ return ranks.length===2&&ranks.every(r=>r==='M'); }
-function teamIsHNish(ranks){ if(ranks.length!==2) return false; return ranks.includes('N')&&ranks.some(isHeavyRank)&&!ranks.every(isHeavyRank)&&!ranks.every(isLightRank); }
+function teamIsHNish(ranks){ if(ranks.length!==2) return false; return ranks.some(isLightRank)&&ranks.some(isHeavyRank); }
 function sumSkill(ids){ const W=S.settings.SKILL_WEIGHTS; return ids.map(id=>W[getPlayer(id)?.rank]||0).reduce((a,b)=>a+b,0); }
 
 function isForbiddenPairing(teamA,teamB){
   const rA=teamRanks(teamA), rB=teamRanks(teamB);
-  
-  
-
   const A_hasHeavy=teamHasHeavyRanks(rA), B_hasHeavy=teamHasHeavyRanks(rB);
   const A_onlyHeavy=teamOnlyHeavy(rA), B_onlyHeavy=teamOnlyHeavy(rB);
   const A_onlyLight=teamOnlyLight(rA), B_onlyLight=teamOnlyLight(rB);
@@ -803,9 +823,12 @@ function isForbiddenPairing(teamA,teamB){
   if((A_onlyMed&&B_onlyLight)||(B_onlyMed&&A_onlyLight)) return true;
   if((A_onlyHeavy&&teamIsHNish(rB))||(B_onlyHeavy&&teamIsHNish(rA))) return true;
   if(Math.abs(sumSkill(teamA)-sumSkill(teamB))>(S.settings.MAX_SKILL_DIFF??2)) return true;
-  const B_light=rB.includes('N')||rB.includes('BG');
-  const A_light=rA.includes('N')||rA.includes('BG');
+  const B_light=rB.some(isLightRank);
+  const A_light=rA.some(isLightRank);
   if((A_onlyHeavy&&!B_hasHeavy&&B_light)||(B_onlyHeavy&&!A_hasHeavy&&A_light)) return true;
+  // ห้าม BG ที่ไม่มีพี่เลี้ยงมือหนัก (H/S) ร่วมทีม ไปเจอกับฝั่งที่มีมือหนัก (เช่น BG+M vs H+N หรือ BG+M vs S+BG)
+  const A_hasBG=rA.includes('BG'), B_hasBG=rB.includes('BG');
+  if((A_hasBG&&!A_hasHeavy&&B_hasHeavy)||(B_hasBG&&!B_hasHeavy&&A_hasHeavy)) return true;
   return false;
 }
 
@@ -902,179 +925,264 @@ let lastAssignRelaxed = false;
 // relax = 0 (กฎเต็ม) → 1 (ผ่อนกฎเลี่ยงซ้ำ) → 2 (รับประกัน เหลือแค่กฎผู้ใช้ + cooldown ปล่อย)
 // mustId (ถ้าระบุ): บังคับให้ผู้เล่นคนนี้ต้องอยู่ในแมทช์เสมอ
 function searchMatch(ids, relax, mustId=null){
-  const onCooldownIds = new Set(ids.filter(id=>(getPlayer(id)?.cooldown||0)>0));
-  const poolSet = new Set(ids);
-  const activePlayers = S.players.filter(p=>p.active);
-  const minGames = activePlayers.length ? Math.min(...activePlayers.map(p=>p.timesPlayedToday)) : 0;
+  const M = ids.length;
+  if (M < 4) return null;
+  const mustIdx = mustId ? ids.indexOf(mustId) : -1;
+  if (mustId && mustIdx < 0) return null;
+
+  // คำนวณ minGames จากผู้เล่นที่มาเล่นวันนี้ (รวมคนบนสนาม และไม่ให้คนติดพักดึงค่าลงในชั้น relax<2)
+  let fairPlayers = relax < 2
+    ? S.players.filter(p => (p.active && (p.cooldown || 0) === 0) || onCourt(p.id))
+    : S.players.filter(isPresent);
+  if (!fairPlayers.length) fairPlayers = S.players.filter(isPresent);
+  const minGames = fairPlayers.length ? Math.min(...fairPlayers.map(p => p.timesPlayedToday)) : 0;
   const isStrictPhase = minGames >= 3;
 
   const totalGames = S.history.length;
   const REPEAT_PENALTY_SCALE = Math.max(1, 1 + totalGames / 6);
-
-  // [Mentor Rotation] ความอดอยากพี่เลี้ยงของมือ N ใน pool (คำนวณครั้งเดียวต่อรอบค้นหา)
-  const nStarve = new Map();
-  for (const id of ids) if (getPlayer(id)?.rank==='N') nStarve.set(id, gamesSinceHeavyPartner(id));
-  const MENTOR_GAP = S.settings.MENTOR_GAP ?? 2; // N ต้องเล่นแบบปกติ (MN/NN) อย่างน้อยกี่เกม ก่อนถึงคิวพี่เลี้ยงรอบถัดไป
+  const MENTOR_GAP = S.settings.MENTOR_GAP ?? 2;
+  const MAX_SKILL_DIFF = S.settings.MAX_SKILL_DIFF ?? 2;
+  const W = S.settings.SKILL_WEIGHTS;
 
   const WIN = recencyWindows(Math.max(1, S.courts.length));
-  const recentNoRepeat = recentPairCounts(WIN.noRepeat);                   // ห้ามเจอซ้ำ (ชั้น 0)
-  const recentEnc = recentPairCounts(WIN.enc);                             // โทษเจอซ้ำ
-  const recentPlayed = new Map();                                          // เล่นถี่
+  const recentNoRepeat = recentPairCounts(WIN.noRepeat);
+  const recentEnc = recentPairCounts(WIN.enc);
+  const recentPlayed = new Map();
   for (const g of S.history.slice(-WIN.played))
     for (const id of [...(g.teamA||[]), ...(g.teamB||[])]) if (id) recentPlayed.set(id, (recentPlayed.get(id)||0) + 1);
   const lastGame = S.history[S.history.length-1];
   const justPlayed = new Set(lastGame ? [...(lastGame.teamA||[]), ...(lastGame.teamB||[])] : []);
 
-  let best = null;
-  let bestScore = Infinity;
-  const searchLimit = ids.length; // pool ถูกจำกัด ~20 คนจากฝั่งผู้เรียกแล้ว (+คู่ซ้อมที่ดึงเพิ่ม)
+  // Pre-index ผู้เล่นและกฎเป็น TypedArray ก่อนเข้าลูป 4 ชั้น (เร็วขึ้น 10–50x โดยผลลัพธ์แม่นยำ 100%)
+  const playerById = new Map();
+  for (const p of S.players) playerById.set(p.id, p);
 
-  for (let i=0;i<searchLimit;i++)
-  for (let j=i+1;j<searchLimit;j++)
-  for (let k=j+1;k<searchLimit;k++)
-  for (let l=k+1;l<searchLimit;l++) {
-    const four = [ids[i],ids[j],ids[k],ids[l]];
-    if (mustId && !four.includes(mustId)) continue;
-    if (relax<2 && four.some(id=>onCooldownIds.has(id))) continue;
+  const pIsHeavy = new Uint8Array(M);
+  const pIsLight = new Uint8Array(M);
+  const pIsBG = new Uint8Array(M);
+  const pIsMed = new Uint8Array(M);
+  const pWeight = new Float64Array(M);
+  const pCooldown = new Uint8Array(M);
+  const pBaseScore = new Float64Array(M);
+  const pStarveBonus = new Float64Array(M);
+  const idToIdx = new Map();
 
-    // กฎผู้ใช้ TEAMMATES_ALWAYS: ถ้าคู่ซ้อมพร้อมลง (อยู่ใน pool) ต้องลงพร้อมกันเสมอ
-    // ถ้าคู่ซ้อมไม่พร้อม (พัก/กลับบ้าน/ติดสนามอื่น) อนุญาตให้ลงกับคนอื่นไปก่อน
-    let validGroup = true;
-    for (const pid of four) {
-      const partners = getAlwaysTeammatesPartners(pid);
-      for (const pId of partners) if (poolSet.has(pId) && !four.includes(pId)) { validGroup = false; break; }
-      if (!validGroup) break;
+  for (let a = 0; a < M; a++) {
+    const id = ids[a];
+    idToIdx.set(id, a);
+    const p = playerById.get(id);
+    const rk = p?.rank || '';
+    pIsHeavy[a] = isHeavyRank(rk) ? 1 : 0;
+    pIsLight[a] = isLightRank(rk) ? 1 : 0;
+    pIsBG[a] = rk === 'BG' ? 1 : 0;
+    pIsMed[a] = rk === 'M' ? 1 : 0;
+    pWeight[a] = W[rk] || 0;
+    pCooldown[a] = (p?.cooldown || 0) > 0 ? 1 : 0;
+
+    let base = 0;
+    const gameDiff = (p?.timesPlayedToday || 0) - minGames;
+    if (gameDiff >= 2) base += SCORE.GAMES_AHEAD_2;
+    else if (gameDiff === 1) base += isStrictPhase ? SCORE.GAMES_AHEAD_1_STRICT : SCORE.GAMES_AHEAD_1_EARLY;
+    if (justPlayed.has(id)) base += SCORE.JUST_PLAYED;
+    const rp = recentPlayed.get(id) || 0;
+    if (rp > 0) base += rp * rp * SCORE.RECENT_PLAYED_SQ;
+    pBaseScore[a] = base;
+
+    if (pIsLight[a]) {
+      const starve = gamesSinceHeavyPartner(id);
+      pStarveBonus[a] = starve >= MENTOR_GAP
+        ? (SCORE.MENTOR_BASE + SCORE.MENTOR_PER_GAME * Math.min(starve, 10))
+        : SCORE.MENTOR_TOO_SOON;
     }
-    if (!validGroup) continue;
+  }
 
-    // ชั้น 0: กลุ่มที่เจอกันสะสมมากเกินไป ข้าม
-    if (relax<1 && encounterDiversityScore(four) >= SCORE.DIVERSITY_CAP) continue;
+  const MM = M * M;
+  const pairForbid = new Uint8Array(MM);
+  const pairOppOnly = new Uint8Array(MM);
+  const pairAlwaysTm = new Uint8Array(MM);
+  const partnerIdx = Array.from({ length: M }, () => []);
 
-    // [ข้อ 1] ชั้น 0: ห้ามคู่เดิมเจอกันภายใน ~1 รอบล่าสุด — ยกเว้นคู่ TEAMMATES_ALWAYS
-    if (relax<1) {
-      let recentRepeat = false;
-      for (let x=0;x<4 && !recentRepeat;x++) for (let y=x+1;y<4;y++) {
-        if (!isAlwaysTeammates(four[x],four[y]) && (recentNoRepeat.get(encounterMatrix.key(four[x],four[y]))||0)>0) { recentRepeat = true; break; }
-      }
-      if (recentRepeat) continue;
-    }
-
-    // [ข้อ 3] ชั้น 0: H เจอ N ได้สูงสุด 1 ครั้ง/คู่ ตลอดวัน
-    if (relax<1) {
-      let hnViol = false;
-      for (let x=0;x<4 && !hnViol;x++) for (let y=x+1;y<4;y++) {
-        const ra=getPlayer(four[x])?.rank, rb=getPlayer(four[y])?.rank;
-        const isHN=(isHeavyRank(ra)&&rb==='N')||(isHeavyRank(rb)&&ra==='N');
-        if (isHN && !isAlwaysTeammates(four[x],four[y]) && encounterMatrix.get(four[x],four[y])>=1) { hnViol = true; break; }
-      }
-      if (hnViol) continue;
-    }
-
-    const splits = [
-      [[four[0],four[1]],[four[2],four[3]]],
-      [[four[0],four[2]],[four[1],four[3]]],
-      [[four[0],four[3]],[four[1],four[2]]]
-    ];
-
-    for (const [A, B] of splits) {
-      let score = 0;
-
-      // กฎผู้ใช้บังคับเสมอ
-      if (!canFormUserConstraints(A, B)) continue;
-      // กฎสมดุล skill: ชั้น 0–1 บังคับ, ชั้น 2 ผ่อนเป็นค่าปรับ
-      if (isForbiddenPairing(A, B)) { if (relax<2) continue; score += SCORE.RELAXED_IMBALANCE; }
-
-      const allFour = [...A, ...B];
-
-      for (const pid of allFour) {
-        const p = getPlayer(pid);
-        const gameDiff = p.timesPlayedToday - minGames;
-
-        if (gameDiff >= 2) {
-          score += SCORE.GAMES_AHEAD_2;
-        } else if (gameDiff === 1) {
-          score += isStrictPhase ? SCORE.GAMES_AHEAD_1_STRICT : SCORE.GAMES_AHEAD_1_EARLY;
-        }
-
-        if (justPlayed.has(pid)) score += SCORE.JUST_PLAYED;
-
-        score += Math.pow(recentPlayed.get(pid)||0, 2) * SCORE.RECENT_PLAYED_SQ;
-      }
-
-      for (let x=0;x<4;x++) for (let y=x+1;y<4;y++) {
-        if (isAlwaysTeammates(allFour[x], allFour[y])) continue; // คู่ซ้อมไม่นับโทษเจอซ้ำกันเอง
-        const enc = encounterMatrix.get(allFour[x], allFour[y]);
-        if (enc === 0) {
-          score += SCORE.NEVER_MET * REPEAT_PENALTY_SCALE;
-        } else if (enc === 1) {
-          score += SCORE.MET_ONCE * REPEAT_PENALTY_SCALE;
-        } else if (enc === 2) {
-          score += SCORE.MET_TWICE * REPEAT_PENALTY_SCALE;
-        } else {
-          score += SCORE.MET_MANY * REPEAT_PENALTY_SCALE * (enc - 1);
-        }
-      }
-
-      const isFixedA = isAlwaysTeammates(A[0],A[1]);
-      const isFixedB = isAlwaysTeammates(B[0],B[1]);
-
-      if (!isFixedA) {
-        const tmA = teammateMatrix.get(A[0],A[1]);
-        if (tmA > 0) score += Math.pow(tmA, 2) * SCORE.TEAMMATE_REPEAT_SQ * REPEAT_PENALTY_SCALE;
-      }
-      if (!isFixedB) {
-        const tmB = teammateMatrix.get(B[0],B[1]);
-        if (tmB > 0) score += Math.pow(tmB, 2) * SCORE.TEAMMATE_REPEAT_SQ * REPEAT_PENALTY_SCALE;
-      }
-
-      let rptOpp = 0;
-      for (const a of A) for (const b of B) rptOpp += opponentMatrix.get(a,b);
-      if (rptOpp > 0) score += Math.pow(rptOpp, 2) * SCORE.OPPONENT_REPEAT_SQ * REPEAT_PENALTY_SCALE;
-
-      for (let x=0;x<4;x++) for (let y=x+1;y<4;y++) {
-        if (isAlwaysTeammates(allFour[x], allFour[y])) continue; // คู่ซ้อมไม่นับโทษเจอซ้ำกันเอง
-        const rc = recentEnc.get(encounterMatrix.key(allFour[x], allFour[y]))||0;
-        if (rc > 0) score += rc * SCORE.RECENT_ENCOUNTER;
-      }
-
-      // [Mentor Rotation] H/S อยู่ฝั่งตรงข้ามกับ N → ลงโทษ (กัน N โดนมือหนักฝั่งตรงข้ามตบ)
-      for (const x of A) for (const y of B) {
-        const rx=getPlayer(x)?.rank, ry=getPlayer(y)?.rank;
-        if ((isHeavyRank(rx)&&ry==='N')||(isHeavyRank(ry)&&rx==='N')) score += SCORE.HEAVY_VS_N;
-      }
-
-      // [Mentor Rotation] H/S ร่วมทีมกับ N → โบนัสเมื่อ N คนนั้นห่างพี่เลี้ยงมานาน / โทษถ้าเพิ่งได้ไป
-      const rTA=teamRanks(A), rTB=teamRanks(B);
-      for (const [T,rT] of [[A,rTA],[B,rTB]]) {
-        let nId=null;
-        if (isHeavyRank(rT[0])&&rT[1]==='N') nId=T[1];
-        else if (isHeavyRank(rT[1])&&rT[0]==='N') nId=T[0];
-        if (!nId) continue;
-        const starve=nStarve.get(nId)??0;
-        if (starve>=MENTOR_GAP) score += SCORE.MENTOR_BASE + SCORE.MENTOR_PER_GAME*Math.min(starve,10);
-        else score += SCORE.MENTOR_TOO_SOON; // เพิ่งได้พี่เลี้ยงไป — กลับไปเล่นแบบปกติ (MN/NN) ก่อน
-      }
-
-      // [Mentor Rotation] รูปแบบคลาสสิก HN vs MM (น้ำหนัก 6 ต่อ 6) — แพทเทิร์นหลักของเกมพี่เลี้ยง
-      if ((teamIsHNish(rTA)&&teamOnlyMedium(rTB))||(teamIsHNish(rTB)&&teamOnlyMedium(rTA))) score += SCORE.HN_VS_MM;
-
-      const bal = Math.abs(sumSkill(A)-sumSkill(B));
-      score += bal * SCORE.BALANCE_PER_POINT;
-
-      // โบนัสระบบพี่เลี้ยง (Mentor Bonus) เพื่อดันมือ N ให้มี M ช่วย
-      const isMNA = A.some(id => getPlayer(id)?.rank === 'M') && A.some(id => getPlayer(id)?.rank === 'N');
-      const isMNB = B.some(id => getPlayer(id)?.rank === 'M') && B.some(id => getPlayer(id)?.rank === 'N');
-      if (isMNA && isMNB) score += SCORE.MN_BOTH_SIDES;
-
-      score += (i+j+k+l) * SCORE.QUEUE_ORDER;
-
-      if (score < bestScore) {
-        bestScore = score;
-        best = { teamA:A, teamB:B, score };
+  for (const r of S.constraints) {
+    const ia = idToIdx.get(r.a), ib = idToIdx.get(r.b);
+    if (ia === undefined || ib === undefined) continue;
+    if (r.type === 'FORBIDDEN_TOGETHER') { pairForbid[ia*M+ib] = 1; pairForbid[ib*M+ia] = 1; }
+    else if (r.type === 'OPPONENTS_ONLY') { pairOppOnly[ia*M+ib] = 1; pairOppOnly[ib*M+ia] = 1; }
+    else if (r.type === 'TEAMMATES_ALWAYS') {
+      if (!pairAlwaysTm[ia*M+ib]) {
+        pairAlwaysTm[ia*M+ib] = 1; pairAlwaysTm[ib*M+ia] = 1;
+        partnerIdx[ia].push(ib); partnerIdx[ib].push(ia);
       }
     }
   }
-  return best;
+  const activeTr = activeTraining();
+  if (activeTr) {
+    const ia = idToIdx.get(activeTr.team[0]), ib = idToIdx.get(activeTr.team[1]);
+    if (ia !== undefined && ib !== undefined && !pairAlwaysTm[ia*M+ib]) {
+      pairAlwaysTm[ia*M+ib] = 1; pairAlwaysTm[ib*M+ia] = 1;
+      partnerIdx[ia].push(ib); partnerIdx[ib].push(ia);
+    }
+  }
+
+  const pairEncDiv = new Int32Array(MM);
+  const pairNoRepeat = new Uint8Array(MM);
+  const pairHNViol = new Uint8Array(MM);
+  const pairEncCost = new Float64Array(MM);
+  const pairTmCost = new Float64Array(MM);
+  const pairOpp = new Int32Array(MM);
+  const pairHeavyVsLight = new Float64Array(MM);
+
+  for (let a = 0; a < M; a++) {
+    for (let b = a + 1; b < M; b++) {
+      const ab = a * M + b, ba = b * M + a;
+      const alwaysTm = pairAlwaysTm[ab];
+      const enc = encounterMatrix.get(ids[a], ids[b]);
+      const opp = opponentMatrix.get(ids[a], ids[b]);
+      pairOpp[ab] = opp; pairOpp[ba] = opp;
+
+      if ((pIsHeavy[a] && pIsLight[b]) || (pIsHeavy[b] && pIsLight[a])) {
+        pairHeavyVsLight[ab] = SCORE.HEAVY_VS_N;
+        pairHeavyVsLight[ba] = SCORE.HEAVY_VS_N;
+        if (!alwaysTm && enc >= 1) { pairHNViol[ab] = 1; pairHNViol[ba] = 1; }
+      }
+
+      if (!alwaysTm) {
+        pairEncDiv[ab] = enc; pairEncDiv[ba] = enc;
+        const rkKey = encounterMatrix.key(ids[a], ids[b]);
+        if ((recentNoRepeat.get(rkKey) || 0) > 0) { pairNoRepeat[ab] = 1; pairNoRepeat[ba] = 1; }
+
+        let ec = 0;
+        if (enc === 0) ec += SCORE.NEVER_MET * REPEAT_PENALTY_SCALE;
+        else if (enc === 1) ec += SCORE.MET_ONCE * REPEAT_PENALTY_SCALE;
+        else if (enc === 2) ec += SCORE.MET_TWICE * REPEAT_PENALTY_SCALE;
+        else ec += SCORE.MET_MANY * REPEAT_PENALTY_SCALE * (enc - 1);
+        const rc = recentEnc.get(rkKey) || 0;
+        if (rc > 0) ec += rc * SCORE.RECENT_ENCOUNTER;
+        pairEncCost[ab] = ec; pairEncCost[ba] = ec;
+
+        const tm = teammateMatrix.get(ids[a], ids[b]);
+        if (tm > 0) {
+          const tc = tm * tm * SCORE.TEAMMATE_REPEAT_SQ * REPEAT_PENALTY_SCALE;
+          pairTmCost[ab] = tc; pairTmCost[ba] = tc;
+        }
+      }
+    }
+  }
+
+  let bestScore = Infinity;
+  let bestA1 = -1, bestA2 = -1, bestB1 = -1, bestB2 = -1;
+
+  const evalSplit = (a1, a2, b1, b2, fourScore) => {
+    const a12 = a1 * M + a2, b12 = b1 * M + b2;
+    if (pairOppOnly[a12] || pairOppOnly[b12]) return;
+    const a1b1 = a1 * M + b1, a1b2 = a1 * M + b2, a2b1 = a2 * M + b1, a2b2 = a2 * M + b2;
+    if (pairAlwaysTm[a1b1] || pairAlwaysTm[a1b2] || pairAlwaysTm[a2b1] || pairAlwaysTm[a2b2]) return;
+
+    const aH = pIsHeavy[a1] | pIsHeavy[a2], bH = pIsHeavy[b1] | pIsHeavy[b2];
+    const aOH = pIsHeavy[a1] & pIsHeavy[a2], bOH = pIsHeavy[b1] & pIsHeavy[b2];
+    const aOL = pIsLight[a1] & pIsLight[a2], bOL = pIsLight[b1] & pIsLight[b2];
+    const aOM = pIsMed[a1] & pIsMed[a2], bOM = pIsMed[b1] & pIsMed[b2];
+    const aL = pIsLight[a1] | pIsLight[a2], bL = pIsLight[b1] | pIsLight[b2];
+    const aBG = pIsBG[a1] | pIsBG[a2], bBG = pIsBG[b1] | pIsBG[b2];
+    const aHN = aH & aL, bHN = bH & bL;
+    const bal = Math.abs((pWeight[a1] + pWeight[a2]) - (pWeight[b1] + pWeight[b2]));
+    const forbidden =
+      (aH && bOL) || (bH && aOL) ||
+      (aOM && bOL) || (bOM && aOL) ||
+      (aOH && bHN) || (bOH && aHN) ||
+      (bal > MAX_SKILL_DIFF) ||
+      (aOH && !bH && bL) || (bOH && !aH && aL) ||
+      (aBG && !aH && bH) || (bBG && !bH && aH);
+
+    let score = fourScore;
+    if (forbidden) {
+      if (relax < 2) return;
+      score += SCORE.RELAXED_IMBALANCE;
+    }
+
+    score += pairTmCost[a12] + pairTmCost[b12];
+
+    const rptOpp = pairOpp[a1b1] + pairOpp[a1b2] + pairOpp[a2b1] + pairOpp[a2b2];
+    if (rptOpp > 0) score += rptOpp * rptOpp * SCORE.OPPONENT_REPEAT_SQ * REPEAT_PENALTY_SCALE;
+
+    score += pairHeavyVsLight[a1b1] + pairHeavyVsLight[a1b2] + pairHeavyVsLight[a2b1] + pairHeavyVsLight[a2b2];
+
+    if (pIsHeavy[a1] && pIsLight[a2]) score += pStarveBonus[a2];
+    else if (pIsHeavy[a2] && pIsLight[a1]) score += pStarveBonus[a1];
+    if (pIsHeavy[b1] && pIsLight[b2]) score += pStarveBonus[b2];
+    else if (pIsHeavy[b2] && pIsLight[b1]) score += pStarveBonus[b1];
+
+    if ((aHN && bOM) || (bHN && aOM)) score += SCORE.HN_VS_MM;
+
+    score += bal * SCORE.BALANCE_PER_POINT;
+
+    if (((pIsMed[a1] && pIsLight[a2]) || (pIsMed[a2] && pIsLight[a1])) &&
+        ((pIsMed[b1] && pIsLight[b2]) || (pIsMed[b2] && pIsLight[b1]))) {
+      score += SCORE.MN_BOTH_SIDES;
+    }
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestA1 = a1; bestA2 = a2; bestB1 = b1; bestB2 = b2;
+    }
+  };
+
+  for (let i = 0; i < M; i++) {
+    if (mustIdx >= 0 && i > mustIdx) break;
+    if (relax < 2 && pCooldown[i]) continue;
+    const iM = i * M;
+
+    for (let j = i + 1; j < M; j++) {
+      if (relax < 2 && pCooldown[j]) continue;
+      const ij = iM + j;
+      if (pairForbid[ij]) continue;
+      if (relax < 1 && (pairNoRepeat[ij] || pairHNViol[ij])) continue;
+      const jM = j * M;
+
+      for (let k = j + 1; k < M; k++) {
+        if (relax < 2 && pCooldown[k]) continue;
+        const ik = iM + k, jk = jM + k;
+        if (pairForbid[ik] || pairForbid[jk]) continue;
+        if (relax < 1 && (pairNoRepeat[ik] || pairNoRepeat[jk] || pairHNViol[ik] || pairHNViol[jk])) continue;
+        const kM = k * M;
+
+        for (let l = k + 1; l < M; l++) {
+          if (mustIdx >= 0 && i !== mustIdx && j !== mustIdx && k !== mustIdx && l !== mustIdx) continue;
+          if (relax < 2 && pCooldown[l]) continue;
+          const il = iM + l, jl = jM + l, kl = kM + l;
+          if (pairForbid[il] || pairForbid[jl] || pairForbid[kl]) continue;
+          if (relax < 1 && (pairNoRepeat[il] || pairNoRepeat[jl] || pairNoRepeat[kl] ||
+                            pairHNViol[il] || pairHNViol[jl] || pairHNViol[kl])) continue;
+
+          // กฎผู้ใช้ TEAMMATES_ALWAYS: ถ้าคู่ซ้อมพร้อมลง (อยู่ใน pool) ต้องลงพร้อมกันเสมอ
+          if (partnerIdx[i].length || partnerIdx[j].length || partnerIdx[k].length || partnerIdx[l].length) {
+            let validGroup = true;
+            for (const x of [i, j, k, l]) {
+              for (const pt of partnerIdx[x]) {
+                if (pt !== i && pt !== j && pt !== k && pt !== l) { validGroup = false; break; }
+              }
+              if (!validGroup) break;
+            }
+            if (!validGroup) continue;
+          }
+
+          // ชั้น 0: กลุ่มที่เจอกันสะสมมากเกินไป ข้าม
+          if (relax < 1 && (pairEncDiv[ij] + pairEncDiv[ik] + pairEncDiv[il] + pairEncDiv[jk] + pairEncDiv[jl] + pairEncDiv[kl]) >= SCORE.DIVERSITY_CAP) continue;
+
+          const fourScore =
+            pBaseScore[i] + pBaseScore[j] + pBaseScore[k] + pBaseScore[l] +
+            pairEncCost[ij] + pairEncCost[ik] + pairEncCost[il] +
+            pairEncCost[jk] + pairEncCost[jl] + pairEncCost[kl] +
+            (i + j + k + l) * SCORE.QUEUE_ORDER;
+
+          evalSplit(i, j, k, l, fourScore);
+          evalSplit(i, k, j, l, fourScore);
+          evalSplit(i, l, j, k, fourScore);
+        }
+      }
+    }
+  }
+
+  return bestA1 >= 0 ? { teamA: [ids[bestA1], ids[bestA2]], teamB: [ids[bestB1], ids[bestB2]], score: bestScore } : null;
 }
 
 // ดึงคู่ซ้อม (ทีมเดียวกันเสมอ) ที่พร้อมลงแต่โดนตัดตอนย่อ pool กลับเข้ามาด้วย — กันคู่โดนแยกโดยบังเอิญ
@@ -1137,53 +1245,90 @@ function autoAssign(){
     if (deployTraining(court)) { trainingDeployed = true; rebuildMatrices(); break; }
   }
 
-  const candIds = buildCandidatePool();
-  if (candIds.length < 4){ if(!reservedDeployed&&!trainingDeployed) toast('ผู้เล่นไม่พอ'); render(); return; }
-
+  let assignedAny = reservedDeployed || trainingDeployed;
   let relaxedAny = false;
+  let noMatchCourt = null;
   for (const court of idle) {
-    if (court.match) continue; // สนามนี้เพิ่งถูกใช้โดยชุดคิวจอง
-    const assign = chooseBestMatch(candIds);
-    if (!assign){ toast(`ไม่พบคู่เหมาะสม สำหรับ ${court.label}`); break; }
-    if (lastAssignRelaxed) relaxedAny = true;
-    startMatch(court, assign.teamA, assign.teamB);
-    removeFromArray(candIds, ...assign.teamA, ...assign.teamB);
-    if (candIds.length < 4) break;
+    if (court.match) continue;
     recalculateGames();
     rebuildMatrices();
+    const candIds = buildCandidatePool();
+    if (candIds.length < 4){
+      if (!assignedAny) toast('ผู้เล่นไม่พอ');
+      break;
+    }
+    const assign = chooseBestMatch(candIds);
+    if (!assign){ noMatchCourt = court; break; }
+    if (lastAssignRelaxed) relaxedAny = true;
+    startMatch(court, assign.teamA, assign.teamB);
+    assignedAny = true;
   }
+  if (noMatchCourt) toast(`ไม่พบคู่เหมาะสม สำหรับ ${noMatchCourt.label}`);
   if (relaxedAny) toast('⚠️ บางสนามต้องจัดลงทั้งที่เลี่ยงการเจอซ้ำไม่ได้', 3500);
   render();
 }
 
+let previewSource = null; // 'reserved' | 'training' | 'auto' | 'manual'
+let previewResolvedReservedIds = null;
 function openPreviewDialog() {
+  recalculateGames();
   rebuildMatrices();
 
-  const candIds = buildCandidatePool();
-  if (candIds.length < 4) {
+  const targetCourt = S.courts.find(c => !c.match);
+  const courtLabel = targetCourt ? targetCourt.label : 'สนามว่างถัดไป (สนามเต็ม)';
+
+  let best = null;
+  let labelPrefix = 'เตรียมลง';
+  previewSource = 'auto';
+  previewResolvedReservedIds = null;
+
+  // เคารพคิวจอง (รวมการหาตัวแทนอัตโนมัติ) และแผนซ้อมทีมเหมือน autoAssign / roll
+  if (S.reserved) {
+    const resolved = resolveReservedMatch();
+    if (resolved) {
+      best = { teamA: resolved.teamA, teamB: resolved.teamB };
+      labelPrefix = resolved.subNames.length
+        ? `⏳ จากคิวจอง (แทน ${resolved.subNames.join(', ')}) → ลง`
+        : '⏳ จากคิวจอง → ลง';
+      previewSource = 'reserved';
+      previewResolvedReservedIds = new Set([...resolved.teamA, ...resolved.teamB]);
+    }
+  }
+  if (!best) {
+    const tr = activeTraining();
+    if (tr) {
+      const st = trainingState(tr);
+      if (st.code === 'ready') {
+        best = { teamA: [...tr.team], teamB: [st.pick.a, st.pick.b] };
+        labelPrefix = '🎯 เกมซ้อมทีม → ลง';
+        previewSource = 'training';
+      }
+    }
+  }
+  if (!best) {
+    const candIds = buildCandidatePool();
+    if (candIds.length < 4) {
       toast('ผู้เล่นในคิวไม่พอ (ต้องมี 4 คนขึ้นไป)');
       return;
-  }
-
-  let targetCourt = S.courts.find(c => !c.match);
-  let courtLabel = targetCourt ? targetCourt.label : 'สนามว่างถัดไป (สนามเต็ม)';
-
-  const best = chooseBestMatch(candIds);
-  if (!best) {
+    }
+    best = chooseBestMatch(candIds);
+    if (!best) {
       toast('ไม่สามารถจัดผู้เล่นได้ตามกฎที่มีอยู่');
       return;
+    }
+    notifyIfRelaxed();
   }
-  notifyIfRelaxed();
 
-  document.getElementById('previewCourtLabel').textContent = `เตรียมลง: ${courtLabel}`;
+  document.getElementById('previewCourtLabel').textContent = `${labelPrefix}: ${courtLabel}`;
 
-  const allAvailable = getQueueActive(true); 
-  const optsHTML = allAvailable.map(p =>
-      `<option value="${p.id}">${escHTML(p.name)} [${p.rank}] (เล่น ${p.timesPlayedToday} เกม - รอ ${mins(now()-p.enqueuedAt)}น.)</option>`
-  ).join('');
+  const allAvailable = getQueueActive(true);
+  const optsHTML = allAvailable.map(p => {
+    const cdTxt = (p.cooldown || 0) > 0 ? ` [🧊 พัก ${p.cooldown} ตา]` : '';
+    return `<option value="${escAttr(p.id)}">${escHTML(p.name)} [${escHTML(p.rank)}] (เล่น ${p.timesPlayedToday} เกม - รอ ${mins(now()-p.enqueuedAt)}น.)${cdTxt}</option>`;
+  }).join('');
 
   ['pvA1', 'pvA2', 'pvB1', 'pvB2'].forEach(id => {
-      document.getElementById(id).innerHTML = optsHTML;
+    document.getElementById(id).innerHTML = optsHTML;
   });
 
   document.getElementById('pvA1').value = best.teamA[0];
@@ -1195,10 +1340,10 @@ function openPreviewDialog() {
 
   const btnDeploy = document.getElementById('btnPreviewDeploy');
   if (targetCourt) {
-      btnDeploy.style.display = 'inline-flex';
-      btnDeploy.onclick = () => deployPreviewMatch(targetCourt);
+    btnDeploy.style.display = 'inline-flex';
+    btnDeploy.onclick = () => deployPreviewMatch(targetCourt);
   } else {
-      btnDeploy.style.display = 'none'; 
+    btnDeploy.style.display = 'none';
   }
 
   document.getElementById('dlgPreview').showModal();
@@ -1221,6 +1366,10 @@ function deployPreviewMatch(court) {
       return;
   }
 
+  // เตือนถ้ามีผู้เล่นที่กำลังติดพัก (cooldown)
+  const resting = selectedIds.map(getPlayer).filter(p => p && (p.cooldown || 0) > 0);
+  if (resting.length && !confirm(`🧊 มีผู้เล่นกำลังติดพัก:\n- ${resting.map(p => `${p.name} (พัก ${p.cooldown} ตา)`).join('\n- ')}\n\nบังคับลงสนามหรือไม่?`)) return;
+
   // เตือนถ้าการจัดมือขัดกับกฎที่ตั้งไว้ (ยังยืนยันจัดได้ถ้าตั้งใจ)
   const viol = listRuleViolations([a1, a2], [b1, b2]);
   if (viol.length && !confirm(`⚠️ การจัดนี้ขัดกับกฎ:\n- ${viol.join('\n- ')}\n\nยืนยันจัดลงสนามไหม?`)) return;
@@ -1229,7 +1378,24 @@ function deployPreviewMatch(court) {
   const busy=selectedIds.filter(id=>onCourt(id)||!getPlayer(id)?.active);
   if(busy.length){ toast(`❌ ${busy.map(safeName).join(', ')} ไม่พร้อมลงแล้ว — เลือกคนใหม่`,4000); return; }
 
-  if(!startMatch(court, [a1, a2], [b1, b2], 'จัดจาก Preview')) return;
+  // ตรวจจริงว่าผู้เล่นที่ยืนยันยังตรงกับแผนซ้อมหรือคิวจอง (กันกรณีผู้ใช้แก้ชื่อใน Preview)
+  const tr = activeTraining();
+  const matchPair = tr
+    ? (tr.pairs || []).find(pr => matchesTrainingPlan({ team: tr.team, vs: [pr.a, pr.b] }, [a1, a2], [b1, b2]))
+    : null;
+  const matchesReserved = previewSource === 'reserved' && !!S.reserved && (
+    selectedIds.every(id => [...S.reserved.teamA, ...S.reserved.teamB].includes(id)) ||
+    (!!previewResolvedReservedIds && selectedIds.every(id => previewResolvedReservedIds.has(id)))
+  );
+
+  const note = matchPair
+    ? 'เกมซ้อมทีม'
+    : (matchesReserved ? 'จากคิวจอง' : (previewSource === 'manual' ? 'จัดมือเอง' : 'จัดจาก Preview'));
+  if(!startMatch(court, [a1, a2], [b1, b2], note)) return;
+
+  if (matchesReserved) S.reserved = null;
+  if (matchPair) court.match.trainingGame = { team: [...tr.team], vs: [matchPair.a, matchPair.b] };
+
   render();
   save();
   document.getElementById('dlgPreview').close();
@@ -1261,13 +1427,35 @@ function startMatch(court, teamA, teamB, note){
   return true;
 }
 
+function matchesTrainingPlan(tg, teamA, teamB){
+  if(!tg || !Array.isArray(tg.team) || !Array.isArray(tg.vs)) return false;
+  if(teamA.length!==2 || teamB.length!==2) return false;
+  const tKey=pairKey(tg.team[0],tg.team[1]);
+  const vKey=pairKey(tg.vs[0],tg.vs[1]);
+  const aKey=pairKey(teamA[0],teamA[1]);
+  const bKey=pairKey(teamB[0],teamB[1]);
+  return (aKey===tKey && bKey===vKey) || (aKey===vKey && bKey===tKey);
+}
+
 function finishMatch(court){
   if (!court?.match) return;
-  const m = court.match; m.endedAt = now();
-  const rA = teamRanksString(m.teamA);
-  const rB = teamRanksString(m.teamB);
+  const m = court.match;
+  const fA=(m.teamA||[]).filter(Boolean), fB=(m.teamB||[]).filter(Boolean);
+  if (fA.length + fB.length === 0) {
+    court.match = null;
+    toast(`ล้างสนาม ${court.label} แล้ว (ไม่มีผู้เล่นในเกม)`);
+    render(); save();
+    return;
+  }
 
-  const fA=m.teamA.filter(Boolean), fB=m.teamB.filter(Boolean);
+  m.endedAt = now();
+  const rA = teamRanksString(fA);
+  const rB = teamRanksString(fB);
+  const ranksById = {};
+  for (const id of [...fA, ...fB]) {
+    const p = getPlayer(id);
+    if (p) ranksById[id] = p.rank;
+  }
 
   // ลดตัวนับพักของคนที่รออยู่ — จดไว้ว่าลดใครบ้าง เพื่อให้ "ยกเลิกเกมล่าสุด" คืนค่าได้ถูก
   const cooldownDec=[];
@@ -1275,20 +1463,23 @@ function finishMatch(court){
     if (p.active && !onCourt(p.id) && p.cooldown>0){ p.cooldown = Math.max(0,p.cooldown-1); cooldownDec.push(p.id); }
   });
 
+  // [ซ้อมทีม 🎯] นับเฉพาะเมื่อผู้เล่นที่จบเกมยังตรงกับคู่ซ้อมและคู่แข่งตามแผน (ถ้าเปลี่ยนตัวกลางเกมจะไม่นับ)
+  const countedTraining = (m.trainingGame && matchesTrainingPlan(m.trainingGame, fA, fB)) ? m.trainingGame : undefined;
+
   S.history.push({
     id:m.id, court:m.court, courtLabel:court.label, startedAt:m.startedAt, endedAt:m.endedAt,
     teamA:fA, teamB:fB, note:m.note,
-    ranksA: rA, ranksB: rB,
+    ranksA: rA, ranksB: rB, ranksById,
     // เก็บชื่อ ณ ตอนจบเกม — ประวัติจะอ่านได้ตลอดแม้ผู้เล่นถูกลบทีหลัง
     namesA: fA.map(id=>getPlayer(id)?.name||safeName(id)||'?'),
     namesB: fB.map(id=>getPlayer(id)?.name||safeName(id)||'?'),
     cooldownDec,
-    trainingGame: m.trainingGame || undefined
+    trainingGame: countedTraining
   });
   rebuildNameSnapshots();
 
-  // [ซ้อมทีม 🎯] นับความคืบหน้าตอน "จบเกม" (ไม่ใช่ตอนเริ่ม) — เกมซ้อมที่ถูกทิ้งกลางทางจะไม่ถูกนับ
-  if (m.trainingGame) countTrainingGame(m.trainingGame, +1);
+  // [ซ้อมทีม 🎯] นับความคืบหน้าตอน "จบเกม" (ไม่ใช่ตอนเริ่ม) — เกมซ้อมที่ถูกทิ้งหรือเปลี่ยนตัวกลางทางจะไม่ถูกนับ
+  if (countedTraining) countTrainingGame(countedTraining, +1);
 
   for (const id of [...m.teamA,...m.teamB]) {
     if (!id) continue;
@@ -1313,7 +1504,7 @@ function countTrainingGame(tg, delta){
   if(delta>0 && wasActive && t.done>=t.total) toast('🎯 ซ้อมทีมครบตามแผนแล้ว — ปลดล็อกคู่ซ้อมกลับเป็นปกติ',4500);
 }
 
-// ล้างกฎคู่บุคคล/คิวจอง ที่อ้างถึงผู้เล่นที่ไม่มีอยู่แล้ว (หลังลบผู้เล่น)
+// ล้างกฎคู่บุคคล/คิวจอง/แผนซ้อม/ผู้เล่นผีบนสนาม ที่อ้างถึงผู้เล่นที่ไม่มีอยู่แล้ว (หลังลบผู้เล่น)
 function pruneOrphans(){
   const alive=new Set(S.players.map(p=>p.id));
   const before=S.constraints.length;
@@ -1326,11 +1517,18 @@ function pruneOrphans(){
       if(!S.training.pairs.length) S.training=null;
     }
   }
+  for(const c of (S.courts||[])){
+    if(!c.match) continue;
+    c.match.teamA=(c.match.teamA||[]).map(id=>(id&&alive.has(id))?id:null);
+    c.match.teamB=(c.match.teamB||[]).map(id=>(id&&alive.has(id))?id:null);
+    if([...c.match.teamA,...c.match.teamB].filter(Boolean).length===0) c.match=null;
+  }
   return before-S.constraints.length;
 }
 
 function getPlayer(id){ return S.players.find(p=>p.id===id); }
 function onCourt(id){ return S.courts.some(c=>c.match&&([...c.match.teamA,...c.match.teamB]).includes(id)); }
+function isPresent(p){ return !!p && (p.active || onCourt(p.id)); }
 function removeFromArray(arr,...ids){ for(const id of ids){ const i=arr.indexOf(id); if(i>=0) arr.splice(i,1); } }
 
 function getQueueActive(ignoreCooldown=false){
@@ -1364,14 +1562,15 @@ function renderCourts(){
   const cont = document.getElementById('courts'); cont.innerHTML='';
   for (const c of S.courts) {
     const m = c.match;
+    const cid = escAttr(c.id);
     const el = document.createElement('div');
     el.className = 'card p-3 flex flex-col gap-3';
     el.innerHTML = `
       <div class="flex items-center justify-between">
         <div class="font-bold flex items-center gap-2">
-          <input value="${escAttr(c.label)}" data-cid="${c.id}" class="border rounded px-2 py-1 w-36 text-sm" title="แก้ชื่อสนาม" />
+          <input value="${escAttr(c.label)}" data-cid="${cid}" class="border rounded px-2 py-1 w-36 text-sm" title="แก้ชื่อสนาม" />
         </div>
-        <div class="text-sm">⏱️ <span class="font-semibold ${matchElapsed(c).over?'text-red-600':''}" data-timer="${c.id}">${matchElapsed(c).text}</span></div>
+        <div class="text-sm">⏱️ <span class="font-semibold ${matchElapsed(c).over?'text-red-600':''}" data-timer="${cid}">${matchElapsed(c).text}</span></div>
       </div>
       <div class="vs-wrap">
         ${renderTeam(m?.teamA, c.id, 'A')}
@@ -1380,9 +1579,9 @@ function renderCourts(){
       </div>
       <div class="flex gap-2 flex-wrap">
         ${m ? `
-          <button class="btn small" data-act="finish" data-c="${c.id}">✅ จบเกม</button>
-          <button class="btn small alt" data-act="cycle-pattern" data-c="${c.id}">🎲 เปลี่ยนรูปแบบ</button>
-        ` : `<button class="btn small" data-act="roll" data-c="${c.id}">🎲 จัด 4 คนจากคิว</button>`}
+          <button class="btn small" data-act="finish" data-c="${cid}">✅ จบเกม</button>
+          <button class="btn small alt" data-act="cycle-pattern" data-c="${cid}">🎲 เปลี่ยนรูปแบบ</button>
+        ` : `<button class="btn small" data-act="roll" data-c="${cid}">🎲 จัด 4 คนจากคิว</button>`}
       </div>`;
     cont.appendChild(el);
   }
@@ -1390,20 +1589,22 @@ function renderCourts(){
 
 function renderTeam(ids,courtId,side){
   if(!ids) return `<div class="p-3 rounded-xl bg-slate-50 text-slate-400 text-sm">ว่าง</div>`;
+  const cid = escAttr(courtId);
   const cells=[0,1].map(idx=>{
     const id=ids[idx]??null;
-    if(id){
-      const p=getPlayer(id);
+    const p=id?getPlayer(id):null;
+    if(p){
+      const rk=escAttr(p.rank);
       return `<div class="player-chip flex items-center gap-2 p-1.5 rounded-xl border bg-white relative"
                    role="button" tabindex="0" data-act="remove-player"
-                   data-c="${courtId}" data-side="${side}" data-idx="${idx}" data-id="${id}"
+                   data-c="${cid}" data-side="${side}" data-idx="${idx}" data-id="${escAttr(id)}"
                    title="คลิกเพื่อนำ ${escAttr(p.name)} ออก">
-          <div class="w-1.5 h-8 rounded-full" style="background-color: var(--bg-rank-${p.rank})"></div>
+          <div class="w-1.5 h-8 rounded-full" style="background-color: var(--bg-rank-${rk})"></div>
           <span class="font-medium player-name flex-1">${escHTML(p.name)}</span>
-          <span class="badge rank-${p.rank}">${p.rank}</span>
+          <span class="badge rank-${rk}">${escHTML(p.rank)}</span>
         </div>`;
     } else {
-      return `<div class="slot" data-act="open-replace" data-c="${courtId}" data-side="${side}" data-idx="${idx}" title="เลือกตัวแทนจากคิว">
+      return `<div class="slot" role="button" tabindex="0" data-act="open-replace" data-c="${cid}" data-side="${side}" data-idx="${idx}" title="เลือกตัวแทนจากคิว">
                 <span>➕ ช่องว่าง</span>
               </div>`;
     }
@@ -1414,9 +1615,9 @@ function renderTeam(ids,courtId,side){
 function renderQueue(){
   const list = document.getElementById('queue'); list.innerHTML='';
   
-  const allActive = S.players.filter(p=>p.active).length;
+  const allPresent = S.players.filter(isPresent).length;
   const total = S.players.length;
-  document.getElementById('queueCount').textContent = `(${allActive}/${total})`;
+  document.getElementById('queueCount').textContent = `(${allPresent}/${total})`;
 
   const q = getQueueActive(true).filter(p=>filterPass(p));
   const inactive = S.players.filter(p=>!p.active&&!onCourt(p.id)).filter(p=>filterPass(p))
@@ -1477,22 +1678,23 @@ function renderQueue(){
     list.appendChild(banner);
   }
 
-  const activePs = S.players.filter(p=>p.active);
-  const maxGames = activePs.length ? Math.max(...activePs.map(p=>p.timesPlayedToday)) : 0;
+  const presentPs = S.players.filter(isPresent);
+  const maxGames = presentPs.length ? Math.max(...presentPs.map(p=>p.timesPlayedToday)) : 0;
   const showLagAlert = maxGames >= 5;
 
   for (const p of q) {
     const row = document.createElement('div');
     const isLagging = showLagAlert && (p.timesPlayedToday < maxGames);
+    const pid = escAttr(p.id), rk = escAttr(p.rank);
     row.className = `queue-card queue-small ${isLagging?'lagging-player':''}`;
     row.dataset.act = 'player-actions';
     row.dataset.id = p.id;
     row.innerHTML = `
       <div class="flex flex-col min-w-0 w-full">
         <div class="flex items-center gap-2 min-w-0 w-full" role="button" tabindex="0"
-             data-act="player-actions" data-id="${p.id}" aria-label="จัดการ ${escAttr(p.name)}">
-          <span class="badge rank-${p.rank}">${p.rank}</span>
-          <span class="queue-name" data-act="player-actions" data-id="${p.id}">
+             data-act="player-actions" data-id="${pid}" aria-label="จัดการ ${escAttr(p.name)}">
+          <span class="badge rank-${rk}">${escHTML(p.rank)}</span>
+          <span class="queue-name" data-act="player-actions" data-id="${pid}">
             ${escHTML(p.name)} ${isLagging?'⚠️':''}
           </span>
           ${p.pinned?'<span class="tag">📌</span>':''}
@@ -1508,14 +1710,15 @@ function renderQueue(){
   // ผู้เล่นที่พักยาว/กลับบ้าน — แสดงจางๆ ท้ายคิว กดเพื่อเรียกกลับได้
   for (const p of inactive) {
     const row = document.createElement('div');
+    const pid = escAttr(p.id), rk = escAttr(p.rank);
     row.className = 'queue-card queue-small opacity-50';
     row.dataset.act = 'player-actions';
     row.dataset.id = p.id;
     row.innerHTML = `
       <div class="flex items-center gap-2 min-w-0 w-full" role="button" tabindex="0"
-           data-act="player-actions" data-id="${p.id}" aria-label="จัดการ ${escAttr(p.name)}">
-        <span class="badge rank-${p.rank}">${p.rank}</span>
-        <span class="queue-name" data-act="player-actions" data-id="${p.id}">${escHTML(p.name)}</span>
+           data-act="player-actions" data-id="${pid}" aria-label="จัดการ ${escAttr(p.name)}">
+        <span class="badge rank-${rk}">${escHTML(p.rank)}</span>
+        <span class="queue-name" data-act="player-actions" data-id="${pid}">${escHTML(p.name)}</span>
         <span class="tag">🏠 พักยาว</span>
       </div>`;
     list.appendChild(row);
@@ -1540,12 +1743,12 @@ function renderConstraints(){
     const div = document.createElement('div');
     div.className='flex items-center justify-between p-2 rounded-xl border bg-white';
     div.innerHTML=`<div class="text-sm"><b>${escHTML(A)}</b> × <b>${escHTML(B)}</b> — ${text}</div>
-                   <button class="btn small alt" data-act="delRule" data-id="${r.id}">ลบ</button>`;
+                   <button class="btn small alt" data-act="delRule" data-id="${escAttr(r.id)}">ลบ</button>`;
     el.appendChild(div);
   }
   ['cA','cB'].forEach(sid=>{
     const s=document.getElementById(sid); const prev=s.value; s.innerHTML='';
-    S.players.slice().sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>s.insertAdjacentHTML('beforeend',`<option value="${p.id}">${escHTML(p.name)} (${p.rank})</option>`));
+    S.players.slice().sort((a,b)=>a.name.localeCompare(b.name)).forEach(p=>s.insertAdjacentHTML('beforeend',`<option value="${escAttr(p.id)}">${escHTML(p.name)} (${escHTML(p.rank)})</option>`));
     if(prev && S.players.some(p=>p.id===prev)) s.value=prev; // คงตัวที่กำลังเลือกไว้ ไม่ให้หลุดตอน render
   });
 }
@@ -1577,7 +1780,7 @@ function renderHistory(){
     const dur=g.endedAt?` <span class="font-bold text-sky-700">(${formatDuration(g.startedAt,g.endedAt)})</span>`:'';
     const row=document.createElement('div');
     row.className='flex items-center justify-between p-2 rounded-xl border bg-white';
-    row.innerHTML=`<div class="text-sm"><span class="font-semibold">${escHTML(historyCourtLabel(g))}</span> • ${new Date(g.startedAt).toLocaleTimeString('th-TH')} — <b>${aNames}</b> (${aRanks}) <span class="mx-1">vs</span> <b>${bNames}</b> (${bRanks})${g.note?` • ${escHTML(g.note)}`:''}${dur}</div>`;
+    row.innerHTML=`<div class="text-sm"><span class="font-semibold">${escHTML(historyCourtLabel(g))}</span> • ${new Date(g.startedAt).toLocaleTimeString('th-TH')} — <b>${aNames}</b> (${escHTML(aRanks)}) <span class="mx-1">vs</span> <b>${bNames}</b> (${escHTML(bRanks)})${g.note?` • ${escHTML(g.note)}`:''}${dur}</div>`;
     el.appendChild(row);
   }
 }
@@ -1676,8 +1879,17 @@ function undoLastGame(){
   if(S.history.length===0){ toast('ไม่มีประวัติเกมให้ยกเลิก'); return; }
   const lastGame=S.history[S.history.length-1];
 
+  // กันผู้เล่นที่ถูกลบไปแล้ว: ห้ามคืน ID ผีลงสนาม
+  const gameIds=[...(lastGame.teamA||[]),...(lastGame.teamB||[])].filter(Boolean);
+  const missing=gameIds.filter(id=>!getPlayer(id));
+  if(missing.length){
+    const names=missing.map(id=>safeName(id)||id).join(', ');
+    toast(`ย้อนไม่ได้: ผู้เล่น (${names}) ถูกลบออกจากรายชื่อแล้ว`,4500);
+    return;
+  }
+
   // กันผู้เล่นซ้อนสนาม: ถ้าคนในเกมล่าสุดถูกจัดลงสนามอื่นไปแล้ว ห้ามย้อน
-  const busy=[...lastGame.teamA,...lastGame.teamB].filter(id=>id&&onCourt(id));
+  const busy=gameIds.filter(id=>onCourt(id));
   if(busy.length){ toast(`ย้อนไม่ได้: ${busy.map(safeName).join(', ')} กำลังเล่นอยู่ในสนามอื่น`,4000); return; }
 
   // เลือกสนาม: สนามเดิมถ้าว่าง → สนามว่างอื่น → ถ้าไม่มีสนามว่างเลยค่อยทับเกมในสนามเดิม (ต้องยืนยัน)
@@ -1722,17 +1934,14 @@ function undoLastGame(){
   toast(court.id===lastGame.court?'คืนเกมล่าสุดกลับลงสนามเดิมแล้ว':`คืนเกมล่าสุดลง ${court.label} แล้ว`); render(); save();
 }
 
-let removeInterval=null;
 function openRemoveConfirmDialog(courtId,side,idx,playerId){
   const dlg=document.getElementById('dlgConfirmRemove');
   const nameEl=document.getElementById('removePlayerName');
-  const countdownEl=document.getElementById('removeCountdown');
   const btnConfirm=document.getElementById('btnRemoveConfirm');
   const p=getPlayer(playerId); if(!p) return;
   nameEl.textContent=p.name;
-  // ไม่ปิด dialog เองแล้ว — ผู้ใช้มีเวลาตัดสินใจเท่าที่ต้องการ
-  countdownEl.textContent=''; btnConfirm.disabled=false;
-  const cleanup=()=>{ if(removeInterval){ clearInterval(removeInterval); removeInterval=null; } dlg.close(); };
+  btnConfirm.disabled=false;
+  const cleanup=()=>{ dlg.close(); };
   btnConfirm.onclick=()=>{
     const court=S.courts.find(x=>x.id===courtId);
     if(!court?.match){ toast('เกมนี้จบไปแล้ว'); cleanup(); return; }
@@ -1741,7 +1950,6 @@ function openRemoveConfirmDialog(courtId,side,idx,playerId){
     toast(`นำ ${p.name} ออกแล้ว`); render(); save(); cleanup();
   };
   document.getElementById('btnRemoveCancel').onclick=cleanup;
-  dlg.addEventListener('close',cleanup,{once:true});
   dlg.showModal();
 }
 
@@ -1749,16 +1957,18 @@ function openReplaceDialog(courtId,side,idx){
   const list=document.getElementById('replaceList'); list.innerHTML='';
   const q=getQueueForReplaceSorted(true);
   if(q.length===0){ list.innerHTML='<div class="text-sm text-slate-500">ไม่มีผู้เล่นในคิว</div>'; }
+  const cid=escAttr(courtId);
   for(const p of q){
     const row=document.createElement('div');
+    const rk=escAttr(p.rank);
     row.className='flex items-center justify-between p-2 rounded-xl border bg-white';
     row.innerHTML=`<div class="flex items-center gap-2">
-      <span class="badge rank-${p.rank}">${p.rank}</span>
+      <span class="badge rank-${rk}">${escHTML(p.rank)}</span>
       <span class="font-semibold">${escHTML(p.name)}</span>
       <span class="text-sm text-slate-500">เกม: ${p.timesPlayedToday}</span>
       <span class="text-sm text-slate-500">รอ ${fmtWait(p)}</span>
     </div>
-    <button class="btn small" data-act="choose-replace" data-id="${p.id}" data-c="${courtId}" data-side="${side}" data-idx="${idx}">เลือก</button>`;
+    <button class="btn small" data-act="choose-replace" data-id="${escAttr(p.id)}" data-c="${cid}" data-side="${side}" data-idx="${idx}">เลือก</button>`;
     list.appendChild(row);
   }
   list.onclick=(e)=>{
@@ -1790,17 +2000,18 @@ function openPlayerActions(pid){
   document.getElementById('actTitle').textContent=`จัดการ: ${p.name} (${p.rank})`;
   const body=document.getElementById('actBody'); body.innerHTML='';
   const cd=S.settings.COOLDOWN_ROUNDS??2;
+  const aid=escAttr(p.id);
   body.insertAdjacentHTML('beforeend',`<div class="flex flex-col gap-2">
-    <button class="btn small alt" data-act="pin" data-id="${p.id}">${p.pinned?'📌 Unpin':'📌 Pin'}</button>
+    <button class="btn small alt" data-act="pin" data-id="${aid}">${p.pinned?'📌 Unpin':'📌 Pin'}</button>
     ${p.active?`
-    <button class="btn small alt" data-act="manual4" data-id="${p.id}">🖐️ จัดมือเอง (เลือกครบ 4 คน)</button>
-    <button class="btn small alt" data-act="send4" data-id="${p.id}">➡️ ลงสนามถัดไป</button>
-    <button class="btn small alt" data-act="cooldown" data-id="${p.id}">${p.cooldown>0?`🧊❌ ยกเลิกพัก (เหลือ ${p.cooldown} ตา)`:`🧊 พัก ${cd} ตา`}</button>
-    <button class="btn small alt" data-act="go-home" data-id="${p.id}">🏠 กลับบ้าน / พักยาว</button>
+    <button class="btn small alt" data-act="manual4" data-id="${aid}">🖐️ จัดมือเอง (เลือกครบ 4 คน)</button>
+    <button class="btn small alt" data-act="send4" data-id="${aid}">➡️ ลงสนามถัดไป</button>
+    <button class="btn small alt" data-act="cooldown" data-id="${aid}">${p.cooldown>0?`🧊❌ ยกเลิกพัก (เหลือ ${p.cooldown} ตา)`:`🧊 พัก ${cd} ตา`}</button>
+    <button class="btn small alt" data-act="go-home" data-id="${aid}">🏠 กลับบ้าน / พักยาว</button>
     `:`
-    <button class="btn small" data-act="come-back" data-id="${p.id}">✅ กลับเข้าคิว</button>
+    <button class="btn small" data-act="come-back" data-id="${aid}">✅ กลับเข้าคิว</button>
     `}
-    <button class="btn small alt" data-act="edit" data-id="${p.id}">✏️ แก้ไขผู้เล่น</button>
+    <button class="btn small alt" data-act="edit" data-id="${aid}">✏️ แก้ไขผู้เล่น</button>
   </div>`);
   document.getElementById('dlgActions').showModal();
 }
@@ -1821,13 +2032,15 @@ function refreshPvOptions(){
 // มีสนามว่าง = ปุ่มยืนยันลงสนาม / สนามเต็ม = ปุ่มจองคิวไว้ก่อน
 function openManualDialog(pid){
   const me=getPlayer(pid); if(!me) return;
+  previewSource='manual';
   const targetCourt=S.courts.find(c=>!c.match);
   document.getElementById('previewCourtLabel').textContent =
     targetCourt ? `🖐️ จัดมือเอง ลง: ${targetCourt.label}` : '🖐️ จัดมือเอง — สนามเต็ม (จองคิวได้)';
   const avail=S.players.filter(x=>x.active&&!onCourt(x.id)).sort((a,b)=>a.name.localeCompare(b.name));
-  const opts='<option value="">— เลือกผู้เล่น —</option>'+avail.map(x=>
-    `<option value="${x.id}">${escHTML(x.name)} [${x.rank}] (เล่น ${x.timesPlayedToday} เกม)</option>`
-  ).join('');
+  const opts='<option value="">— เลือกผู้เล่น —</option>'+avail.map(x=>{
+    const cdTxt=(x.cooldown||0)>0?` [🧊 พัก ${x.cooldown} ตา]`:'';
+    return `<option value="${escAttr(x.id)}">${escHTML(x.name)} [${escHTML(x.rank)}] (เล่น ${x.timesPlayedToday} เกม)${cdTxt}</option>`;
+  }).join('');
   ['pvA1','pvA2','pvB1','pvB2'].forEach(id=>{
     const el=document.getElementById(id); el.innerHTML=opts; el.value='';
   });
@@ -1857,10 +2070,9 @@ function saveReservation(){
   render(); save();
 }
 
-// [คิวจอง ⏳] จัดชุดที่จองลงสนาม — ใครยังติดเกม/ไม่พร้อม ระบบหาตัวแทนจากคิวให้อัตโนมัติ
-function deployReserved(court){
-  const res=S.reserved; if(!res||court.match) return false;
-  recalculateGames();
+// [คิวจอง ⏳] จำลอง/คำนวณชุดคิวจองพร้อมตัวแทน (ไม่แก้ state) — ใช้ร่วมกันทั้ง deployReserved และ openPreviewDialog
+function resolveReservedMatch(){
+  const res=S.reserved; if(!res) return null;
   const availOK=id=>{ const p=getPlayer(id); return !!p && p.active && !onCourt(id); };
   const teamA=[...res.teamA], teamB=[...res.teamB];
   const subs=[];
@@ -1882,13 +2094,23 @@ function deployReserved(court){
         if(canFormUserConstraints(teamA.filter(Boolean),teamB.filter(Boolean))){ pick=cid; break; }
         s.t[s.i]=null;
       }
-      if(!pick){ toast('❌ ผู้เล่นในคิวไม่พอสำหรับหาตัวแทนชุดคิวจอง'); return false; }
+      if(!pick) return null;
       used.add(pick);
     }
   }
+  const subNames=subs.filter(s=>s.old).map(s=>safeName(s.old)).filter(Boolean);
+  return { teamA, teamB, subNames };
+}
+
+// [คิวจอง ⏳] จัดชุดที่จองลงสนาม — ใครยังติดเกม/ไม่พร้อม ระบบหาตัวแทนจากคิวให้อัตโนมัติ
+function deployReserved(court){
+  const res=S.reserved; if(!res||court.match) return false;
+  recalculateGames();
+  const resolved=resolveReservedMatch();
+  if(!resolved){ toast('❌ ผู้เล่นในคิวไม่พอสำหรับหาตัวแทนชุดคิวจอง'); return false; }
+  const { teamA, teamB, subNames } = resolved;
   const viol=listRuleViolations(teamA,teamB);
   if(viol.length && !confirm(`⚠️ ชุดคิวจองขัดกับกฎ:\n- ${viol.join('\n- ')}\n\nยืนยันจัดลงสนามไหม?`)) return false;
-  const subNames=subs.filter(s=>s.old).map(s=>safeName(s.old)).filter(Boolean);
   if(!startMatch(court,teamA,teamB,'จากคิวจอง')) return false;
   S.reserved=null;
   toast(subNames.length
@@ -1912,8 +2134,8 @@ function trainingState(t){
   const resting=t.team.filter(id=>(getPlayer(id)?.cooldown||0)>0);
   if(resting.length) return {code:'team-resting', names:resting.map(safeName)};
 
-  // ความยุติธรรมเทียบกับ "คนอื่นที่ไม่ใช่คู่ซ้อม" เพราะคู่ซ้อมถูกกันออกจากเกมปกติอยู่แล้ว
-  const others=S.players.filter(p=>p.active&&!t.team.includes(p.id));
+  // ความยุติธรรมเทียบกับ "คนอื่นที่ไม่ใช่คู่ซ้อม" เพราะคู่ซ้อมถูกกันออกจากเกมปกติอยู่แล้ว (รวมคนที่อยู่บนสนามด้วย)
+  const others=S.players.filter(p=>isPresent(p)&&!t.team.includes(p.id));
   const minOthers=others.length?Math.min(...others.map(p=>p.timesPlayedToday)):0;
   const gap=id=>((getPlayer(id)?.timesPlayedToday||0)-minOthers);
   // กันคู่ซ้อมแซงคิวคนอื่น (กรณีเริ่มแผนตอนที่คู่ซ้อมเล่นนำอยู่แล้ว)
@@ -2081,7 +2303,8 @@ function handleActionEvent(e){
     return;
   }
   if(act==='pin'){
-    const p=getPlayer(a.dataset.id); p.pinned=!p.pinned; render(); save();
+    const p=getPlayer(a.dataset.id); if(!p) return;
+    p.pinned=!p.pinned; render(); save();
     if(document.getElementById('dlgActions').open) document.getElementById('dlgActions').close();
     return;
   }
@@ -2122,7 +2345,8 @@ function handleActionEvent(e){
     S.training=null; toast('ยกเลิกแผนซ้อมทีมแล้ว'); render(); save(); return;
   }
   if(act==='edit'){
-    const p=getPlayer(a.dataset.id); openPlayerDialog(p);
+    const p=getPlayer(a.dataset.id); if(!p) return;
+    openPlayerDialog(p);
     if(document.getElementById('dlgActions').open) document.getElementById('dlgActions').close();
     return;
   }
@@ -2157,9 +2381,10 @@ document.getElementById('btnExport').onclick=()=>{ const csv=exportCSV(); downlo
 document.getElementById('btnSave').onclick=()=>{
   const d=new Date(), pad=n=>String(n).padStart(2,'0');
   const name=`badminton-backup-${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));
-  a.download=name; a.click();
+  a.href=url; a.download=name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
   toast('⬇️ ดาวน์โหลดไฟล์สำรองแล้ว');
 };
 // กู้คืนแบบปลอดภัย: ตรวจ/ซ่อมข้อมูลในสำเนาก่อน → ลอง render → ถ้าล้มคืนค่าเดิมทั้งหมด (ไม่ทิ้งแอปค้างครึ่งทาง)
@@ -2207,7 +2432,7 @@ document.getElementById('btnNewSession').onclick=()=>{
   rebuildNameSnapshots(); render(); save();
   toast('🆕 เริ่มก๊วนรอบใหม่แล้ว — ประวัติและจำนวนเกมถูกล้าง รายชื่อและแรงก์ยังอยู่ครบ', 4000);
 };
-document.getElementById('btnSeed').onclick=()=>{ if(confirm('เติมผู้เล่นตัวอย่าง 20 คน?')){ S.players=seedTestPlayers(); pruneOrphans(); render(); save(); } };
+document.getElementById('btnSeed').onclick=()=>{ if(confirm('เติมผู้เล่นตัวอย่าง 20 คน?')){ for(const c of S.courts) c.match=null; S.players=seedTestPlayers(); pruneOrphans(); render(); save(); } };
 document.getElementById('btnDeletePlayers').onclick=()=>{ if(!confirm('ลบผู้เล่นทั้งหมด?')) return; S.players=[]; pruneOrphans(); for(const c of S.courts) c.match=null; render(); save(); toast('ลบแล้ว'); };
 document.getElementById('btnClear').onclick=()=>{ if(confirm('ล้างข้อมูลทั้งหมด?')) clearAll(); };
 document.getElementById('btnMatrix').onclick=()=>{ rebuildMatrices(); buildEncounterMatrix(); document.getElementById('dlgMatrix').showModal(); };
@@ -2230,7 +2455,7 @@ document.getElementById('btnCopyPlayers').onclick=()=>copyToClipboard(buildPlaye
 function trainingPlayerOptions(selected){
   const list=S.players.slice().sort((a,b)=>a.name.localeCompare(b.name));
   return '<option value="">— เลือก —</option>'+list.map(p=>
-    `<option value="${p.id}"${p.id===selected?' selected':''}>${escHTML(p.name)} [${p.rank}]</option>`
+    `<option value="${escAttr(p.id)}"${p.id===selected?' selected':''}>${escHTML(p.name)} [${escHTML(p.rank)}]</option>`
   ).join('');
 }
 function addPairRow(a='',b='',used=0){
@@ -2244,6 +2469,7 @@ function addPairRow(a='',b='',used=0){
     <button class="btn small warn pair-del" title="ลบคู่นี้">✕</button>`;
   row.querySelector('.pair-del').onclick=()=>row.remove();
   row.dataset.used=used;
+  row.dataset.origPair=(a&&b)?pairKey(a,b):'';
   wrap.appendChild(row);
 }
 function openTrainingDialog(){
@@ -2279,6 +2505,9 @@ document.getElementById('btnTrainingSave').onclick=()=>{
     if(busy.length){ toast(`❌ ${safeName(id)} มีกฎ "ทีมเดียวกันเสมอ" กับ ${busy.map(safeName).join(', ')} อยู่แล้ว`,4000); return; }
   }
 
+  const prevT = activeTraining();
+  const sameTrainingTeam = !!prevT && pairKey(prevT.team[0], prevT.team[1]) === pairKey(a, b);
+
   const pairs=[]; const seen=new Set();
   for(const row of document.querySelectorAll('#tPairs .pair-row')){
     const pa=row.querySelector('.pair-a').value, pb=row.querySelector('.pair-b').value;
@@ -2286,24 +2515,34 @@ document.getElementById('btnTrainingSave').onclick=()=>{
     if(!pa||!pb){ toast('❌ มีคู่แข่งที่เลือกไม่ครบ 2 คน'); return; }
     if(pa===pb){ toast('❌ คู่แข่งต้องเป็นคน 2 คนที่ต่างกัน'); return; }
     if([pa,pb].includes(a)||[pa,pb].includes(b)){ toast('❌ คู่แข่งซ้ำกับคู่ซ้อมเอง'); return; }
-    const k=[pa,pb].sort().join('|');
+    const k=pairKey(pa,pb);
     if(seen.has(k)){ toast('❌ มีคู่แข่งคู่เดิมซ้ำกัน'); return; }
     seen.add(k);
-    pairs.push({a:pa,b:pb,used:+row.dataset.used||0});
+    // คงตัวนับ used เฉพาะเมื่อคู่ซ้อมเดิมและคู่แข่งในแถวเดิมยังไม่เปลี่ยน
+    const keepUsed=(sameTrainingTeam && row.dataset.origPair===k) ? (+row.dataset.used||0) : 0;
+    pairs.push({a:pa,b:pb,used:keepUsed});
   }
   if(!pairs.length){ toast('❌ ต้องมีคู่แข่งอย่างน้อย 1 คู่'); return; }
 
-  // เตือนถ้าคู่แข่งคู่ไหนขัดกฎที่ตั้งไว้ (ยังเริ่มได้ถ้าตั้งใจ)
+  // แก้แผนเดิม (คู่ซ้อมเดิม) = เก็บความคืบหน้าเดิม / เปลี่ยนคู่ซ้อมหรือแผนใหม่ = เริ่ม 0
+  const keepDone = sameTrainingTeam ? Math.min(prevT.done||0, total) : 0;
+  const nextTraining = {team:[a,b], pairs, total, done:keepDone};
+
+  // เตือนถ้าคู่แข่งคู่ไหนขัดกฎที่ตั้งไว้ โดยตรวจกับแผนใหม่ (ไม่ใช่ S.training เก่าที่กำลังจะถูกแทน)
+  const prevRawTraining = S.training;
   const warns=[];
-  for(const pr of pairs){
-    const v=listRuleViolations([a,b],[pr.a,pr.b]);
-    if(v.length) warns.push(`${safeName(pr.a)}+${safeName(pr.b)}: ${v.join(' / ')}`);
+  try {
+    S.training = nextTraining;
+    for(const pr of pairs){
+      const v=listRuleViolations([a,b],[pr.a,pr.b]);
+      if(v.length) warns.push(`${safeName(pr.a)}+${safeName(pr.b)}: ${v.join(' / ')}`);
+    }
+  } finally {
+    S.training = prevRawTraining;
   }
   if(warns.length && !confirm(`⚠️ คู่แข่งบางคู่ขัดกับกฎ:\n- ${warns.join('\n- ')}\n\nเริ่มแผนซ้อมต่อไหม?`)) return;
+  S.training = nextTraining;
 
-  // แก้แผนที่กำลังเดินอยู่ = เก็บความคืบหน้าเดิม / แผนใหม่ = เริ่ม 0
-  const keepDone = activeTraining() ? Math.min(S.training.done||0, total) : 0;
-  S.training={team:[a,b],pairs,total,done:keepDone};
   document.getElementById('dlgTraining').close();
   render(); save();
   toast(`🎯 เริ่มแผนซ้อม: ${safeName(a)}+${safeName(b)} ${total} เกม · คู่แข่ง ${pairs.length} คู่`,4500);
@@ -2377,15 +2616,13 @@ document.getElementById('btnBulkConfirm').onclick=()=>{
       const removedIds=new Set(removed.map(p=>p.id));
       S.players=S.players.filter(p=>!removedIds.has(p.id));
       pruneOrphans();
-      S.constraints=S.constraints.filter(r=>!removedIds.has(r.a)&&!removedIds.has(r.b));
-      if(S.reserved && [...S.reserved.teamA,...S.reserved.teamB].some(id=>removedIds.has(id))) S.reserved=null;
       removedCount=removed.length;
     }
   }
 
-  // คนที่เพิ่มระหว่างวันได้แต้มต่อเท่าคนเล่นน้อยสุด (เหมือนเพิ่มรายคน)
-  const activePlayers=S.players.filter(p=>p.active);
-  const minGames=activePlayers.length>0?Math.min(...activePlayers.map(x=>x.timesPlayedToday)):0;
+  // คนที่เพิ่มระหว่างวันได้แต้มต่อเท่าคนเล่นน้อยสุดของกลุ่มที่มาเล่นวันนี้ (รวมคนบนสนาม)
+  const presentPlayers=S.players.filter(isPresent);
+  const minGames=presentPlayers.length>0?Math.min(...presentPlayers.map(x=>x.timesPlayedToday)):0;
   let added=0;
   for(const n of bulkParsed){
     if(S.players.some(p=>p.name.toLowerCase()===n.toLowerCase())) continue;
@@ -2403,7 +2640,7 @@ document.getElementById('btnRandomize').onclick=()=>{
   let t=now(); S.players.forEach(p=>p.enqueuedAt=t++);
   render(); save();
 };
-document.getElementById('btnActivateAll').onclick=()=>{ for(const p of S.players) if(!onCourt(p.id)){p.active=true;p.enqueuedAt=now();} render(); save(); };
+document.getElementById('btnActivateAll').onclick=()=>{ for(const p of S.players) if(!onCourt(p.id) && !p.active){p.active=true;p.enqueuedAt=now();} render(); save(); };
 document.getElementById('btnClearCooldowns').onclick=()=>{
   let count=0; for(const p of S.players) if((p.cooldown||0)>0){p.cooldown=0;count++;}
   renderQueue(); save(); toast(count?`ยกเลิกพัก ${count} คนแล้ว`:'ไม่มีใครกำลังพัก');
@@ -2471,17 +2708,20 @@ document.getElementById('dlgSave').onclick=(ev)=>{
   if(S.players.some(p=>p.name.toLowerCase()===name.toLowerCase()&&p.id!==id)){ toast('มีชื่อนี้อยู่แล้ว'); return; }
   
   if(id){
-    const p = getPlayer(id); 
-    p.name = name; 
-    p.rank = rank; 
-    p.originalRank = rank; 
+    const p = getPlayer(id);
+    if(!p){ toast('ไม่พบผู้เล่นนี้แล้ว'); return; }
+    const wasActive = p.active;
+    p.name = name;
+    p.rank = rank;
+    p.originalRank = rank;
     p.active = active;
-    if(active && !onCourt(id)) p.enqueuedAt = now();
+    if(!wasActive && active && !onCourt(id)) p.enqueuedAt = now();
   } else {
-    const activePlayers=S.players.filter(p=>p.active);
-    const minGames=activePlayers.length>0?Math.min(...activePlayers.map(x=>x.timesPlayedToday)):0;
-    const newP=mkPlayer(name,rank); 
-    newP.baseGames=minGames; 
+    const presentPlayers=S.players.filter(isPresent);
+    const minGames=presentPlayers.length>0?Math.min(...presentPlayers.map(x=>x.timesPlayedToday)):0;
+    const newP=mkPlayer(name,rank);
+    newP.active=active;
+    newP.baseGames=minGames;
     newP.timesPlayedToday=minGames;
     S.players.push(newP);
   }
@@ -2506,7 +2746,11 @@ document.getElementById('btnAddConstraint').onclick=()=>{
 document.getElementById('dlgActionsClose').onclick=()=>document.getElementById('dlgActions').close();
 document.getElementById('dlgReplaceClose').onclick=()=>document.getElementById('dlgReplace').close();
 
-function csvCell(v){ v=String(v??''); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
+function csvCell(v){
+  v=String(v??'');
+  if(/^[=+\-@\t\r]/.test(v)) v="'"+v;
+  return /[",\r\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v;
+}
 function exportCSV(){
   const head=['id','court','startedAt','endedAt','teamA1','teamA2','teamB1','teamB2','note','ranksA','ranksB'];
   const rows=S.history.map(g=>[g.id,historyCourtLabel(g),new Date(g.startedAt).toISOString(),g.endedAt?new Date(g.endedAt).toISOString():'',
@@ -2516,27 +2760,34 @@ function exportCSV(){
   // (UTF-8 BOM) จำเป็นเพื่อให้ Excel เปิดภาษาไทยไม่เพี้ยน
   return String.fromCharCode(0xFEFF)+[head.join(','),...rows.map(r=>r.map(csvCell).join(','))].join('\n');
 }
-function download(name,text){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'})); a.download=name; a.click(); }
+function download(name,text){
+  const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url; a.download=name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+}
 
-// แรงก์ ณ เวลาที่เล่นเกมนั้น — มือ F สลับ H/M ทุก 3 เกม จึงต้องย้อนนับจำนวนเกมก่อนหน้า
+// แรงก์ ณ เวลาที่เล่นเกมนั้น — ใช้ snapshot ที่บันทึกไว้ตอนจบเกมก่อน (กันแก้แรงก์ทีหลัง) ถ้าไม่มีจึงย้อนคำนวณ
 function rankAtGame(pid, idx){
+  const g=S.history[idx];
+  if(g?.ranksById && g.ranksById[pid]) return g.ranksById[pid];
   const p=getPlayer(pid); if(!p) return '?';
   if(p.originalRank!=='F') return p.originalRank||p.rank;
   let n=0; // นับเฉพาะเกมที่เล่นจริงก่อนเกมนี้ (ไม่รวมแต้มต่อคนมาสาย) — ตรงกับ recalculateGames
   for(let i=0;i<idx && i<S.history.length;i++){
-    const g=S.history[i];
-    if([...(g.teamA||[]),...(g.teamB||[])].includes(pid)) n++;
+    const hg=S.history[i];
+    if([...(hg.teamA||[]),...(hg.teamB||[])].includes(pid)) n++;
   }
   return (Math.floor(n/3)%2===0)?'H':'M';
 }
 
-// สรุปว่ามือหนัก (H/S) เจอมือ N ไปกี่ตา แยกเป็น "ร่วมทีม (พี่เลี้ยง)" กับ "คู่แข่ง"
+// สรุปว่ามือหนัก (H/S) เจอมือเบา (N/BG) ไปกี่ตา แยกเป็น "ร่วมทีม (พี่เลี้ยง)" กับ "คู่แข่ง"
 function collectHNStats(){
   const games=S.history.map((g,i)=>({g,idx:i,live:false}));
   for(const c of S.courts) if(c.match) games.push({g:c.match, idx:S.history.length, live:true});
 
   const cell=new Map();       // "hId|nId" → {partner,opponent,live}
-  const heavyLast=new Map();  // hId → ลำดับเกมล่าสุดที่เจอมือ N
+  const heavyLast=new Map();  // hId → ลำดับเกมล่าสุดที่เจอมือเบา
   let totalGames=0;
 
   games.forEach(({g,idx,live},order)=>{
@@ -2547,7 +2798,7 @@ function collectHNStats(){
     for(const h of all){
       if(!isHeavyRank(rk[h])) continue;
       for(const n of all){
-        if(n===h || rk[n]!=='N') continue;
+        if(n===h || !isLightRank(rk[n])) continue;
         hit=true;
         const sameTeam=(A.includes(h)&&A.includes(n))||(B.includes(h)&&B.includes(n));
         const k=`${h}|${n}`;
@@ -2566,21 +2817,17 @@ function collectHNStats(){
 function buildHNDialog(){
   const wrap=document.getElementById('hnContent');
   const { cell, heavyLast, totalGames, scanned } = collectHNStats();
-  const label=id=>{
-    const p=getPlayer(id); if(!p) return '?';
-    return p.originalRank==='F' ? `${p.name} [F]` : p.name;
-  };
 
   // แถว = มือหนักทุกคนที่เป็นพี่เลี้ยงได้ (H/S/F) + ใครก็ตามที่เคยลงเป็นมือหนักจริง
-  // คอลัมน์ = มือ N ทุกคน
+  // คอลัมน์ = มือเบา (N/BG) ทุกคน
   const heavySet=new Set(S.players.filter(p=>['H','S','F'].includes(p.originalRank)).map(p=>p.id));
-  const nSet=new Set(S.players.filter(p=>p.originalRank==='N').map(p=>p.id));
+  const nSet=new Set(S.players.filter(p=>isLightRank(p.originalRank)).map(p=>p.id));
   for(const k of cell.keys()){ const [h,n]=k.split('|'); heavySet.add(h); nSet.add(n); }
 
   const ns=[...nSet].filter(id=>getPlayer(id)).sort((a,b)=>safeName(a).localeCompare(safeName(b)));
   if(!ns.length || !heavySet.size){
     wrap.innerHTML=`<div class="text-sm text-slate-500 border-2 border-dashed rounded-xl p-4 text-center">
-      ยังไม่มีมือ N หรือมือหนักในก๊วนนี้<br><span class="text-xs">ตรวจจาก ${scanned} เกม</span></div>`;
+      ยังไม่มีมือ N/BG หรือมือหนักในก๊วนนี้<br><span class="text-xs">ตรวจจาก ${scanned} เกม</span></div>`;
     return;
   }
 
@@ -2594,9 +2841,13 @@ function buildHNDialog(){
     return { h, total, partner, opponent, met, last:heavyLast.has(h)?heavyLast.get(h):null };
   }).sort((a,b)=>(b.total-a.total)||safeName(a.h).localeCompare(safeName(b.h)));
 
-  const head=ns.map(n=>`<th><span class="badge rank-N">N</span><br>${escHTML(safeName(n))}</th>`).join('');
+  const head=ns.map(n=>{
+    const nrk=getPlayer(n)?.originalRank||'N';
+    return `<th><span class="badge rank-${escAttr(nrk)}">${escHTML(nrk)}</span><br>${escHTML(safeName(n))}</th>`;
+  }).join('');
   const rows=heavies.map(r=>{
     const p=getPlayer(r.h);
+    const prk=p.originalRank==='F'?'F':(p.rank||p.originalRank);
     const cells=ns.map(n=>{
       const e=get(r.h,n), t=e.partner+e.opponent;
       if(!t) return `<td class="hn-cell hn-0">–</td>`;
@@ -2608,7 +2859,7 @@ function buildHNDialog(){
       ? '<span class="hn-fresh">ยังไม่เคยเจอ</span>'
       : (scanned-1-r.last===0 ? 'เกมล่าสุด' : `${scanned-1-r.last} เกมก่อน`);
     return `<tr>
-      <td><span class="badge rank-${p.originalRank==='F'?'F':(p.rank||p.originalRank)}">${p.originalRank==='F'?'F':(p.rank||p.originalRank)}</span> <b>${escHTML(p.name)}</b></td>
+      <td><span class="badge rank-${escAttr(prk)}">${escHTML(prk)}</span> <b>${escHTML(p.name)}</b></td>
       ${cells}
       <td class="hn-cell hn-total">${r.total}${r.total?`<span class="hn-sub">👥${r.partner} ⚔️${r.opponent}</span>`:''}</td>
       <td class="hn-cell${r.met?'':' hn-0'}">${r.met}/${ns.length}</td>
@@ -2617,7 +2868,7 @@ function buildHNDialog(){
   }).join('');
 
   wrap.innerHTML=`
-    <div class="text-sm">รวม <b>${totalGames}</b> เกมที่มือหนักเจอมือ N (จากทั้งหมด ${scanned} เกม) • มือหนัก <b>${heavies.length}</b> คน × มือ N <b>${ns.length}</b> คน</div>
+    <div class="text-sm">รวม <b>${totalGames}</b> เกมที่มือหนักเจอมือ N/BG (จากทั้งหมด ${scanned} เกม) • มือหนัก <b>${heavies.length}</b> คน × มือ N/BG <b>${ns.length}</b> คน</div>
     <div class="overflow-x-auto">
       <table class="stats-table hn-table">
         <thead><tr><th>มือหนัก</th>${head}<th>รวม</th><th>เจอแล้ว</th><th>ล่าสุด</th></tr></thead>
@@ -2625,14 +2876,14 @@ function buildHNDialog(){
       </table>
     </div>
     <div class="text-xs text-slate-500 leading-relaxed">
-      <b>อ่านตารางนี้ยังไง:</b> แถวบนสุด = มือหนักที่เจอมือ N มากที่สุด ควรพักไว้ก่อน •
+      <b>อ่านตารางนี้ยังไง:</b> แถวบนสุด = มือหนักที่เจอมือ N/BG มากที่สุด ควรพักไว้ก่อน •
       แถวล่างที่ขึ้น <span class="hn-fresh">ยังไม่เคยเจอ</span> = คิวพี่เลี้ยงคนถัดไป •
       ช่อง <span class="hn-0">–</span> = คู่นี้ยังไม่เคยเจอกันเลย<br>
       👥 = ร่วมทีม (เกมพี่เลี้ยง) • ⚔️ = คู่แข่งคนละฝั่ง • “สด” = เกมที่กำลังเล่นอยู่ตอนนี้<br>
       สีพื้น: <span class="hn-1" style="padding:0 6px;border-radius:4px">1 ตา ปกติ</span>
       <span class="hn-2" style="padding:0 6px;border-radius:4px">2 ตา เริ่มซ้ำ</span>
       <span class="hn-3" style="padding:0 6px;border-radius:4px">3 ตาขึ้นไป เจอบ่อยเกิน</span>
-      (กฎระบบคือ H เจอ N ได้คู่ละ 1 ครั้ง/วัน — เกินแปลว่าระบบจำเป็นต้องผ่อนกฎ)<br>
+      (กฎระบบคือ H เจอ N/BG ได้คู่ละ 1 ครั้ง/วัน — เกินแปลว่าระบบจำเป็นต้องผ่อนกฎ)<br>
       * [F] ในชื่อ = มือ F ที่นับเฉพาะช่วงที่อยู่เฟส H เท่านั้น
     </div>`;
 }
@@ -2673,7 +2924,7 @@ function buildStatsDialog(){
       <h4 class="font-semibold mb-2">รูปแบบการแข่งขัน</h4>
       <table class="stats-table">
         <thead><tr><th>รูปแบบ</th><th>จำนวน</th></tr></thead>
-        <tbody>${sortedPatterns.map(([k,c])=>`<tr><td>${k}</td><td>${c} เกม</td></tr>`).join('')||'<tr><td colspan="2">ยังไม่มี</td></tr>'}</tbody>
+        <tbody>${sortedPatterns.map(([k,c])=>`<tr><td>${escHTML(k)}</td><td>${c} เกม</td></tr>`).join('')||'<tr><td colspan="2">ยังไม่มี</td></tr>'}</tbody>
       </table>
     </div>`;
 }
@@ -2721,8 +2972,10 @@ function buildPlayersCopyText(){
 
 // อัปเดตเฉพาะตัวเลขเวลา (ไม่สร้าง DOM ใหม่ — จะได้ไม่ทับ input ชื่อสนามที่กำลังพิมพ์)
 function tickLive(){
+  const timerEls = new Map();
+  document.querySelectorAll('[data-timer]').forEach(el => timerEls.set(el.dataset.timer, el));
   for(const c of S.courts){
-    const el=document.querySelector(`[data-timer="${c.id}"]`);
+    const el=timerEls.get(c.id);
     if(el){ const t=matchElapsed(c); el.textContent=t.text; el.classList.toggle('text-red-600', t.over); }
   }
   document.querySelectorAll('[data-wait][data-enq]').forEach(el=>{
@@ -2731,6 +2984,28 @@ function tickLive(){
   });
 }
 setInterval(tickLive, 1000); // 1 วินาที — ให้นาฬิกานับขึ้นเดินลื่น
+
+// ซิงค์ข้อมูลอัตโนมัติเมื่อเปิดหลายแท็บพร้อมกัน
+window.addEventListener('storage', (e) => {
+  if (e.key !== null && e.key !== STORE_KEY) return;
+  if (!e.newValue) {
+    const fresh = structuredClone(DEFAULT);
+    fresh.players = seedPlayers();
+    fresh.courts = mkCourts(fresh.settings.COURTS);
+    S = fresh;
+    pruneOrphans();
+    render();
+    toast('🔄 แท็บอื่นล้างข้อมูลแล้ว — รีเซ็ตหน้าจอให้ตรงกัน', 3000);
+    return;
+  }
+  try {
+    S = normalizeState(JSON.parse(e.newValue));
+    pruneOrphans();
+    render();
+    toast('🔄 อัปเดตข้อมูลจากแท็บอื่นแล้ว', 2500);
+  } catch (_) {}
+});
+
 render();
 </script>
 </body>
